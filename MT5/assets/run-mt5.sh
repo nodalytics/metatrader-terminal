@@ -33,9 +33,20 @@ if [ ! -f "/opt/wineprefix/drive_c/Metatrader-5/terminal64.exe" ]; then
     # WebView2 Runtime download url
     URL_WEBVIEW="https://msedge.sf.dl.delivery.mp.microsoft.com/filestreamingservice/files/c1336fd6-a2eb-4669-9b03-949fc70ace0e/MicrosoftEdgeWebview2Setup.exe"
 
-    # Download
-    wget -q $URL
-    wget -q $URL_WEBVIEW
+    # Download.
+    #
+    # **Bounded on purpose.** `wget -q` alone wedged two independent builds for
+    # over an hour each on 2026-12-03, both on this line: wget defaults to
+    # twenty retries with no overall deadline, so a stalled CDN connection and
+    # a slow one look identical and the build step simply never ends. The run
+    # has to be cancelled by hand, and a cancelled build publishes nothing, so
+    # a transient CDN stall silently blocks every deploy behind it.
+    #
+    # A bounded failure is recoverable - the step fails, the log names the URL
+    # and CI can be re-run. An unbounded wait is not.
+    WGET="wget -q --timeout=60 --tries=3 --waitretry=15"
+    $WGET "$URL" || { echo "could not fetch the MT5 installer: $URL" >&2; exit 1; }
+    $WGET "$URL_WEBVIEW" || { echo "could not fetch WebView2: $URL_WEBVIEW" >&2; exit 1; }
 
     # Set environment to Windows 10
     winecfg -v=win11
