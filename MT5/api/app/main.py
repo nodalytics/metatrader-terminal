@@ -41,7 +41,17 @@ async def lifespan(app: FastAPI):
 
     # Start scheduled tasks
     logger.info("Starting Background Scheduler...")
-    scheduler.add_job(trailing_stop_handler, "interval", seconds=20)
+    if settings.TRAILING_STOP_ENABLED:
+        # Said out loud because it moves a client's stops. A desk that places
+        # its own bracket and does not know this is on reads the result as its
+        # own strategy failing - see `EnvSettings.TRAILING_STOP_ENABLED`.
+        logger.warning(
+            "Trailing-stop handler ON: this moves the stop of every open "
+            "position every 20s, including stops a client set itself."
+        )
+        scheduler.add_job(trailing_stop_handler, "interval", seconds=20)
+    else:
+        logger.info("Trailing-stop handler off (MT5_TRAILING_STOP_ENABLED).")
     scheduler.start()
 
     # The EA's tick feed. Started here rather than lazily on a first
