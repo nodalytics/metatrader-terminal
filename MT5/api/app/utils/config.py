@@ -32,6 +32,25 @@ class EnvSettings(BaseSettings):
     # Auth Settings
     API_KEY_SEED: str = Field("", env="API_KEY_SEED")
 
+    # The twenty-second trailing-stop handler, off unless asked for.
+    #
+    # It ratchets the stop of **every** open position up a ladder of profit
+    # multipliers (`TRAILING_STOP_STEPS`), and a client that places its own
+    # bracket does not want that: the two move the same stop on different
+    # clocks and the handler wins, because it runs last. Measured on a desk
+    # that set a stop at 2 units and a target at 2R, over 99 round trips in
+    # the 21 days to 2026-12-03: 97 closed on the stop and 2 on the target,
+    # and 55 of the 57 *profitable* closes were stops - the ladder's lowest
+    # rung moves the stop to +0.025R as soon as the trade shows +0.06R, so a
+    # position is taken for a few dollars within seconds of going positive.
+    # Realised reward-to-risk came out at 0.52 against the 2.0 intended.
+    #
+    # So it defaults off. It is a strategy, not infrastructure, and a bridge
+    # that silently manages a client's stops is a surprise rather than a
+    # service. Set this to true to opt in.
+    TRAILING_STOP_ENABLED: bool = Field(False, env="MT5_TRAILING_STOP_ENABLED")
+
+
     # The EA tick feed. `MT5/ea/TillTickFeed.mq5` connects out to this
     # listener and pushes one line of JSON per tick, which is the only way a
     # push feed is possible at all: `symbol_info_tick` is a question and MT5
