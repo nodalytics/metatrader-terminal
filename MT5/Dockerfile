@@ -101,8 +101,14 @@ COPY assets/menu.xml /etc/xdg/openbox/
 WORKDIR ${HOME}
 
 # Layer 1: Install MT5 terminal under Wine 7.0
+# `run-mt5.sh` reads `MT5_SETUP_URL` to choose the installer, but the install
+# happens *here*, at build time, so without an ARG the variable could never
+# reach it and the pin it documents was unreachable for an image build. Empty
+# by default, which leaves the script's own fallback to the current installer.
+ARG MT5_SETUP_URL=""
 COPY assets/run-mt5.sh /tmp/run-mt5.sh
-RUN chmod +x /tmp/run-mt5.sh && BUILD_MODE=1 xvfb-run /tmp/run-mt5.sh
+RUN chmod +x /tmp/run-mt5.sh && \
+    BUILD_MODE=1 MT5_SETUP_URL="${MT5_SETUP_URL}" xvfb-run /tmp/run-mt5.sh
 
 # Layer 2: Upgrade Wine 7.0 to 10.0 (MT5 build 5727+ needs Wine 10.0 for IPC)
 # The base image has the WineHQ repo pre-configured.
