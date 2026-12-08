@@ -101,8 +101,38 @@ COPY assets/menu.xml /etc/xdg/openbox/
 WORKDIR ${HOME}
 
 # Layer 1: Install MT5 terminal under Wine 7.0
+# `run-mt5.sh` reads `MT5_SETUP_URL` to choose the installer, but the install
+# happens *here*, at build time, so without an ARG the variable could never
+# reach it and the pin it documents was unreachable for an image build. Empty
+# by default, which leaves the script's own fallback to the current installer.
+ARG MT5_SETUP_URL=""
+
+# **Bounded, because this step is what actually hangs.** Bounding the download
+# was not enough: a later build still ran 361 minutes and was killed by the
+# six-hour job ceiling, having never reached layer 2. The download is now
+# capped at three minutes, so the remaining suspect is the silent install -
+# `wine mt5setup.exe` waiting on a window that `xvfb` will never click.
+#
+# An install that cannot finish is a build that cannot finish, and a six-hour
+# cancellation tells you nothing while blocking every deploy behind it. This
+# fails in minutes and says what to try instead.
+ARG MT5_INSTALL_TIMEOUT=900
 COPY assets/run-mt5.sh /tmp/run-mt5.sh
-RUN chmod +x /tmp/run-mt5.sh && BUILD_MODE=1 xvfb-run /tmp/run-mt5.sh
+RUN chmod +x /tmp/run-mt5.sh && \
+    { BUILD_MODE=1 MT5_SETUP_URL="${MT5_SETUP_URL}" \
+        timeout --kill-after=60 "${MT5_INSTALL_TIMEOUT}" \
+        xvfb-run /tmp/run-mt5.sh; } || \
+    { s=$?; \
+      if [ "$s" = 124 ] || [ "$s" = 137 ]; then \
+        echo "" >&2; \
+        echo "MT5 install exceeded ${MT5_INSTALL_TIMEOUT}s and was killed." >&2; \
+        echo "The silent installer is waiting on something xvfb cannot answer." >&2; \
+        echo "Try a known-good installer:" >&2; \
+        echo "  docker build --build-arg MT5_SETUP_URL=<versioned installer> ..." >&2; \
+        echo "A longer wait is not the fix; raise MT5_INSTALL_TIMEOUT only if a" >&2; \
+        echo "healthy install genuinely needs more than ${MT5_INSTALL_TIMEOUT}s here." >&2; \
+      fi; \
+      exit "$s"; }
 
 # Layer 2: Upgrade Wine 7.0 to 10.0 (MT5 build 5727+ needs Wine 10.0 for IPC)
 # The base image has the WineHQ repo pre-configured.
