@@ -319,13 +319,12 @@ class VNClient:
             self.client = None
 
     def _set_login_successful_env_var(self):
-        """
-        Sets an environment variable and marker file to indicate a successful login.
-        The marker file is used by run-mt5.sh to know auto-login has completed.
+        """Record a successful login in the environment.
+
+        The marker file is deliberately not written here; see the note at
+        the end of the login sequence.
         """
         os.environ['LOGIN_SUCCESSFUL'] = 'true'
-        with open('/tmp/login_complete', 'w') as f:
-            f.write('1')
 
     def verify_login(self, login: str, password: str, server: str, max_retries: int = 3) -> bool:
         """
@@ -434,11 +433,11 @@ def main():
         # must be dismissed before the API server can connect.
         vnc_mt5_client.dismiss_liveupdate()
 
-        # Create marker file so the API server knows VNC login is done.
-        # The server will call mt5.initialize() in a background thread.
-        with open('/tmp/login_complete', 'w') as f:
-            f.write('1')
-
+        # **The marker is the wrapper's to write, not this script's.**
+        # Writing it here started the API before `confirm_autotrading` ran,
+        # so the API held the only MT5 binding and `toggle_algo.py` could
+        # never read `terminal_info()`. The gate then failed every time and
+        # a marker existed anyway - see auto_login_wrapper.sh.
         print("Auto-login sequence completed.")
     except Exception as e:
         print(f"An error occurred during auto-login: {e}")

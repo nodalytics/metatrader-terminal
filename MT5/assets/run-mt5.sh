@@ -17,6 +17,7 @@ MT5_MIN_BYTES=${MT5_MIN_BYTES:-52428800}
 MT5_SNAPSHOT_OK=0
 MT5_PINNED_THIS_RUN=0
 MT5_IPC_DEAD_SINCE=0
+MT5_IPC_RESTARTS=0
 JUST_INSTALLED=0
 mkdir -p "$MT5_PIN_DIR" 2>/dev/null || true
 
@@ -195,7 +196,9 @@ watch_running_terminal() {
         return 0
     fi
     if [ -n "$build" ]; then
+        # Both counters reset here, the only path that proves the binding works.
         MT5_IPC_DEAD_SINCE=0
+        MT5_IPC_RESTARTS=0
         pin_if_proven "$build"
         return 0
     fi
@@ -203,7 +206,18 @@ watch_running_terminal() {
     now=$(date +%s)
     [ "$MT5_IPC_DEAD_SINCE" = "0" ] && MT5_IPC_DEAD_SINCE="$now"
     if [ $(( now - MT5_IPC_DEAD_SINCE )) -ge "${MT5_IPC_GRACE:-420}" ]; then
-        echo "the terminal is up but the binding has not answered for ${MT5_IPC_GRACE:-420}s - restarting it" >&2
+        # **Capped: a restart that does not help does not help twice.** The
+        # binding dies for reasons no relaunch repairs, and uncapped this kills
+        # the terminal every grace period for as long as the box runs.
+        if [ "$MT5_IPC_RESTARTS" -ge "${MT5_IPC_MAX_RESTARTS:-3}" ]; then
+            if [ "$MT5_IPC_RESTARTS" = "${MT5_IPC_MAX_RESTARTS:-3}" ]; then
+                echo "the binding is still dead after $MT5_IPC_RESTARTS restarts - leaving the terminal alone, this is not a terminal fault" >&2
+                MT5_IPC_RESTARTS=$(( MT5_IPC_RESTARTS + 1 ))
+            fi
+            return 0
+        fi
+        MT5_IPC_RESTARTS=$(( MT5_IPC_RESTARTS + 1 ))
+        echo "the terminal is up but the binding has not answered for ${MT5_IPC_GRACE:-420}s - restarting it ($MT5_IPC_RESTARTS/${MT5_IPC_MAX_RESTARTS:-3})" >&2
         pkill -f 'terminal64.exe' 2>/dev/null || true
         MT5_IPC_DEAD_SINCE=0
     fi
