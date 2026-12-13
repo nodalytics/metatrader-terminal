@@ -607,3 +607,25 @@ def test_a_stop_limit_without_its_resting_price_is_refused(app_client, terminal)
 
     assert r.status_code not in (200, 201), r.text
     assert "stoplimit" in r.text
+
+def test_a_path_filter_names_something_that_exists():
+    # **A filter pointing at a moved directory is invisible.** The workflow does
+    # not fail - it stops running, and the pull request reads green because no
+    # check reported. Moving the two packages under `packages/` did this to both
+    # lists. Parsed by hand: `pyyaml` is not in this service's requirements, and
+    # a test that skips when an import is missing protects nothing.
+    import re
+    from pathlib import Path
+
+    repo = Path(__file__).resolve().parents[4]
+    for name in ("docker", "packages"):
+        text = (repo / ".github" / "workflows" / f"{name}.yml").read_text()
+        globs = [
+            g
+            for block in re.findall(r"^ +paths:\n((?: +- '[^']+'\n)+)", text, re.M)
+            for g in re.findall(r"- '([^']+)'", block)
+        ]
+        assert globs, f"{name}.yml declares no path filter"
+        for glob in globs:
+            root = glob.split("*")[0].rstrip("/")
+            assert (repo / root).exists(), f"{name}.yml: {glob} matches nothing"

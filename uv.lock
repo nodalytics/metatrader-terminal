@@ -553,7 +553,7 @@ wheels = [
 [[package]]
 name = "mt5-mcp-server"
 version = "0.1.0"
-source = { editable = "mcp-server" }
+source = { editable = "packages/mcp-server" }
 dependencies = [
     { name = "httpx" },
     { name = "mcp" },
@@ -568,7 +568,7 @@ requires-dist = [
 [[package]]
 name = "nautilus-mt5"
 version = "0.1.0"
-source = { editable = "nautilus-mt5" }
+source = { editable = "packages/nautilus-mt5" }
 dependencies = [
     { name = "httpx" },
     { name = "nautilus-trader" },
