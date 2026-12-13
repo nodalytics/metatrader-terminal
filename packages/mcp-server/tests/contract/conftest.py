@@ -34,10 +34,14 @@ import httpx
 import pytest
 
 HERE = Path(__file__).resolve().parent
-REPO = HERE.parent.parent.parent
+# **Found by walking up, not by counting parents.** A fixed number of `.parent`
+# calls silently retargets when this package moves - putting it under
+# `packages/` made REPO the new directory, and the only symptom was
+# `ModuleNotFoundError: fake_mt5` from an import three screens further down.
+MCP_ROOT = next(d for d in (HERE, *HERE.parents) if (d / "pyproject.toml").is_file())
+REPO = next(d for d in MCP_ROOT.parents if (d / "MT5").is_dir())
 API_ROOT = REPO / "MT5" / "api"
 FAKE_DIR = API_ROOT / "tests" / "unit"
-MCP_ROOT = REPO / "mcp-server"
 
 #: The seed the bridge is configured with for these tests. The key a client
 #: must send is its SHA-256, which is what `Settings.api_key` computes and what
