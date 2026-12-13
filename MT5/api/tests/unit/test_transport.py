@@ -303,7 +303,11 @@ def test_the_allowlist_covers_every_call_site_in_the_application():
     used = {
         name
         for path in source.rglob("*.py")
-        for name in re.findall(r"\bmt5\.([A-Za-z_][A-Za-z0-9_]*)", path.read_text())
+        # `(?<![\w-])` and not `\b`: a hyphen is a word boundary, so a comment
+        # naming `run-mt5.sh` derived a call called `sh` and failed this test.
+        for name in re.findall(
+            r"(?<![\w-])mt5\.([A-Za-z_][A-Za-z0-9_]*)", path.read_text()
+        )
         if not name.isupper()
     }
 
