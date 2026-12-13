@@ -19,16 +19,14 @@ on:
   push:
     branches: [main, dev]
     paths:
-      - 'mcp-server/**'
-      - 'nautilus-mt5/**'
+      - 'packages/**'
       - 'pyproject.toml'
       - 'uv.lock'
       - '.github/workflows/packages.yml'
   pull_request:
     branches: [main, dev]
     paths:
-      - 'mcp-server/**'
-      - 'nautilus-mt5/**'
+      - 'packages/**'
       - 'pyproject.toml'
       - 'uv.lock'
       - '.github/workflows/packages.yml'

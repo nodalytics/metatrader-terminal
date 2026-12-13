@@ -12,13 +12,13 @@ on:
     branches: [main, dev]
     paths:
       - 'MT5/**'
-      - 'mcp-server/**'
+      - 'packages/mcp-server/**'
       - '.github/workflows/docker.yml'
   pull_request:
     branches: [main, dev]
     paths:
       - 'MT5/**'
-      - 'mcp-server/**'
+      - 'packages/mcp-server/**'
       - '.github/workflows/docker.yml'
 
 concurrency:
