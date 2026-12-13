@@ -107,11 +107,11 @@ WORKDIR ${HOME}
 # by default, which leaves the script's own fallback to the current installer.
 ARG MT5_SETUP_URL=""
 
-# **Bounded, because this step is what actually hangs.** Bounding the download
-# was not enough: a later build still ran 361 minutes and was killed by the
-# six-hour job ceiling, having never reached layer 2. The download is now
-# capped at three minutes, so the remaining suspect is the silent install -
-# `wine mt5setup.exe` waiting on a window that `xvfb` will never click.
+# **Bounded, and the suspect named here was wrong.** Builds ran 361 minutes and
+# died on the six-hour ceiling, blamed on `wine mt5setup.exe` waiting for a
+# window `xvfb` cannot click. Measured 2026-12-13: the installer returns fine
+# (rc=1, which is its success) - `wineserver -w` is the hang, held open by the
+# resident EdgeUpdate that WebView2 installs. `settle_wine` is the fix.
 #
 # An install that cannot finish is a build that cannot finish, and a six-hour
 # cancellation tells you nothing while blocking every deploy behind it. This
@@ -126,9 +126,9 @@ RUN chmod +x /tmp/run-mt5.sh && \
       if [ "$s" = 124 ] || [ "$s" = 137 ]; then \
         echo "" >&2; \
         echo "MT5 install exceeded ${MT5_INSTALL_TIMEOUT}s and was killed." >&2; \
-        echo "The silent installer is waiting on something xvfb cannot answer." >&2; \
-        echo "Try a known-good installer:" >&2; \
-        echo "  docker build --build-arg MT5_SETUP_URL=<versioned installer> ..." >&2; \
+        echo "If this is still a wineserver wait, settle_wine is not in use -" >&2; \
+        echo "the installer itself returns, so suspect the wait before the setup." >&2; \
+        echo "MT5_SETUP_URL cannot select a build: MetaQuotes serves only latest." >&2; \
         echo "A longer wait is not the fix; raise MT5_INSTALL_TIMEOUT only if a" >&2; \
         echo "healthy install genuinely needs more than ${MT5_INSTALL_TIMEOUT}s here." >&2; \
       fi; \
