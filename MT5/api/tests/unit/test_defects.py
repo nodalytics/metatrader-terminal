@@ -380,6 +380,86 @@ def test_the_launcher_does_not_spawn_a_second_terminal():
     assert "if terminal_running; then" in before
 
 
+def test_the_launcher_can_actually_see_a_running_terminal():
+    """`terminal_running()` is `pgrep -f`, and `procps` was not in the image -
+    so it returned false forever, the loop relaunched a terminal that was
+    already up, and **16 concurrent terminal64.exe** were found on the box.
+    The test above asserts the call exists; this asserts it can run."""
+    from pathlib import Path
+
+    dockerfile = Path(__file__).resolve().parents[3] / "Dockerfile"
+    assert "procps" in dockerfile.read_text(), "pgrep must exist for the guard to guard"
+
+
+def test_the_pin_promotes_the_snapshot_not_the_file_left_behind():
+    """A self-update replaces `terminal64.exe` and *then* exits, so reading the
+    binary back after wine returns pins the build that broke - the 2026-12-08
+    sequence, five days down. Promotion has to use the pre-launch copy."""
+    from pathlib import Path
+
+    text = (Path(__file__).resolve().parents[3] / "assets" / "run-mt5.sh").read_text()
+    before = text.split('echo "Launching MetaTrader 5..."')[0]
+    # Restore first, then snapshot what is actually about to run.
+    assert before.rindex("restore_proven_terminal") < before.rindex("snapshot_candidate")
+    # The pin is written from the snapshot, never from the binary on disk: an
+    # update rewrites that one before the terminal exits.
+    assert 'cp -pf "$MT5_CANDIDATE" "$MT5_PINNED.tmp"' in text
+    assert 'cp -pf "$MT5_EXE" "$MT5_PINNED' not in text
+
+
+def test_promotion_needs_proof_the_binding_answered():
+    """Uptime does not prove the IPC works: build 6204 broke the binding while
+    the GUI ran for hours. The launcher reads `/health`, which reports `build`
+    out of `terminal_info()`, and pins only on a number."""
+    from pathlib import Path
+
+    launcher = (Path(__file__).resolve().parents[3] / "assets" / "run-mt5.sh").read_text()
+    assert "ipc_probe()" in launcher and "/health" in launcher
+    probe = launcher.split("ipc_probe() {")[1].split("\n}")[0]
+    assert '"build"' in probe, "the proof is the build number, not a 200"
+    assert "pin_if_proven" in launcher
+
+
+def test_the_pin_does_not_wait_for_the_terminal_to_exit():
+    """Promotion used to need a terminal that had exited after 300s, so a
+    container healthy for a month never pinned at all - and its first exit is
+    the self-update that broke it. It promotes while the terminal runs."""
+    from pathlib import Path
+
+    launcher = (Path(__file__).resolve().parents[3] / "assets" / "run-mt5.sh").read_text()
+    running = launcher.split("if terminal_running; then")[1].split("fi")[0]
+    assert "watch_running_terminal" in running, "pin while it is up, not on exit"
+    after_exit = launcher.split("RAN_FOR=$(( $(date +%s) - LAUNCHED_AT ))")[1]
+    assert "pin_if_proven" not in after_exit.split("while true")[0]
+
+
+def test_a_live_terminal_that_answers_nothing_is_restarted():
+    """Making `pgrep` work means the loop can now see a wedged-but-alive
+    terminal and sleep against it for ever - the outage's own shape. It is
+    given a grace period and then taken down, but only if the API answered."""
+    from pathlib import Path
+
+    launcher = (Path(__file__).resolve().parents[3] / "assets" / "run-mt5.sh").read_text()
+    watch = launcher.split("watch_running_terminal() {")[1].split("\n}")[0]
+    assert "MT5_IPC_GRACE" in watch and "pkill" in watch
+    # An unreachable API is not the terminal's fault.
+    assert "if ! build=$(ipc_probe); then" in watch and "return 0" in watch
+
+
+def test_an_install_that_produced_no_terminal_fails():
+    """Neither installer's exit status says whether it worked - `mt5setup.exe`
+    returns 1 on success - so without a size check the build published a prefix
+    with no terminal in it, which is how the live image came to have none."""
+    from pathlib import Path
+
+    text = (Path(__file__).resolve().parents[3] / "assets" / "run-mt5.sh").read_text()
+    assert "MT5_MIN_BYTES" in text, "a size floor, because a stub is not an install"
+    assert "wait_for_install" in text, "a name appearing is not an install finishing"
+    assert text.count("exit 1") >= 1
+    # The already-installed guard must use the same floor, or a stub reads as installed.
+    assert '-lt "$MT5_MIN_BYTES"' in text
+
+
 def test_a_quiet_market_is_an_empty_list_not_a_crash(app_client, terminal):
     """`copy_rates_*` returning an empty array is normal - a closed session, a
     window with no bars in it - and the routes turned it into a 500.

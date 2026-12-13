@@ -81,6 +81,11 @@ services:
       # the default because a URL that 404s stops the terminal installing at
       # all, which is worse - but pin it before any deliberate reinstall.
       MT5_SETUP_URL: ${MT5_SETUP_URL:-}
+      # Keep a copy of the terminal that `/health` reported a build for, and
+      # put it back when the binary on disk is not that one. The only pin that
+      # works, since MetaQuotes publishes no versioned installer. **Set to 0
+      # before a deliberate reinstall**, or the restore reverts it.
+      MT5_PIN_TERMINAL: ${MT5_PIN_TERMINAL:-1}
     env_file:
       - path: .env
         required: false
@@ -103,12 +108,17 @@ services:
       # days of a desk that decided correctly and could not act, and no recreate
       # anywhere near it.
       #
+      # **It happened again, worse, on 2026-12-08.** terminal64.exe was rewritten
+      # at 17:44 and the terminal has not started since: no process, no
+      # wineserver, no log past that date, and `IPC initialize failed (-10003)`
+      # every 60s because there was no pipe server to answer. Five days down.
+      # `MT5_PIN_TERMINAL` is the answer to this one - see run-mt5.sh.
+      #
       # So this volume is insurance against a different failure than the one
-      # that happened. It is still worth having - a recreate does destroy the
-      # prefix, and both images bake a terminal in, so the one a recreate comes
-      # up on is the image's build rather than whatever the running one had
-      # updated itself to. The defence against the self-update is
-      # `ensure_algo_ini.py` and `toggle_algo.py`, not this.
+      # that happened, and it is still worth having: a recreate destroys the
+      # prefix, and the image has no terminal to fall back on, so a recreate
+      # means a fresh install of MetaQuotes' current build. The defence against
+      # the self-update is `MT5_PIN_TERMINAL`, not this.
       #
       # `ensure_algo_ini.py` now reasserts the switch before each launch, which
       # closes that specific hole. This closes the class: a recreate stops being
@@ -116,20 +126,17 @@ services:
       # MT5_LOGIN/MT5_PASSWORD/MT5_SERVER above, not from the prefix - so what
       # was being lost was the install, the charts and the switch, not access.
       #
-      # **The first `up` does not install, and an earlier version of this said it
-      # would.** Docker populates an empty named volume from whatever the image
-      # holds at the mount point, and this image bakes a whole 2.3GB prefix -
-      # wine's registry, the wine-python site-packages the API imports, and a
-      # terminal64.exe. So a fresh volume comes up on the *image's* terminal
-      # and `run-mt5.sh` takes its "already installed" branch.
+      # **Images built before 2026-12-13 bake no terminal**, though an earlier
+      # version of this said they did: that prefix is 1.8GB of wine runtime and
+      # wine-python with no `terminal64.exe` at all, so a fresh volume takes
+      # `run-mt5.sh`'s install branch instead. Builds from that date on fail
+      # unless the install produced one, so a green image does contain it.
       #
-      # Which is the part worth knowing before trusting this: a fresh volume
-      # silently changes **which build runs**, from whatever the live terminal
-      # had updated itself to back to whatever the image was built against. That
-      # is a downgrade of unknown size, and build 6204 is on record breaking the
-      # Python binding's IPC while 6140 was fine. To keep a known-good terminal
-      # across a move to this volume, seed it from the running prefix first and
-      # let the image supply only the wine runtime.
+      # Which is the part worth knowing before trusting this: on an image with
+      # no terminal a fresh volume changes **which build runs** to whatever
+      # MetaQuotes ships that day. 6204 is on record breaking the binding's IPC
+      # where 6140 was fine, so seed the volume from the running prefix before
+      # moving to it, and check `/opt/wineprefix/mt5-pin/PROVEN_BUILD` after.
       - mt5-wineprefix:/opt/wineprefix
     restart: unless-stopped
     deploy:

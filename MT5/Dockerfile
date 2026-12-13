@@ -77,6 +77,7 @@ RUN echo 'deb http://archive.debian.org/debian bullseye main' > /etc/apt/sources
     rsync \
     xdg-utils \
     htop \
+    procps \
     tar \
     xzip \
     gzip \
@@ -107,16 +108,16 @@ WORKDIR ${HOME}
 # by default, which leaves the script's own fallback to the current installer.
 ARG MT5_SETUP_URL=""
 
-# **Bounded, because this step is what actually hangs.** Bounding the download
-# was not enough: a later build still ran 361 minutes and was killed by the
-# six-hour job ceiling, having never reached layer 2. The download is now
-# capped at three minutes, so the remaining suspect is the silent install -
-# `wine mt5setup.exe` waiting on a window that `xvfb` will never click.
+# **Bounded, and the suspect named here was wrong.** Builds died on the
+# six-hour ceiling, blamed on `wine mt5setup.exe` awaiting a window `xvfb`
+# cannot click. Measured 2026-12-13: that installer returns (rc=1 is its
+# success) and `wineserver -w` is the hang, held by the EdgeUpdate that
+# WebView2 leaves resident. `settle_wine` waits for the artifact instead.
 #
 # An install that cannot finish is a build that cannot finish, and a six-hour
 # cancellation tells you nothing while blocking every deploy behind it. This
 # fails in minutes and says what to try instead.
-ARG MT5_INSTALL_TIMEOUT=900
+ARG MT5_INSTALL_TIMEOUT=2400
 COPY assets/run-mt5.sh /tmp/run-mt5.sh
 RUN chmod +x /tmp/run-mt5.sh && \
     { BUILD_MODE=1 MT5_SETUP_URL="${MT5_SETUP_URL}" \
@@ -126,9 +127,10 @@ RUN chmod +x /tmp/run-mt5.sh && \
       if [ "$s" = 124 ] || [ "$s" = 137 ]; then \
         echo "" >&2; \
         echo "MT5 install exceeded ${MT5_INSTALL_TIMEOUT}s and was killed." >&2; \
-        echo "The silent installer is waiting on something xvfb cannot answer." >&2; \
-        echo "Try a known-good installer:" >&2; \
-        echo "  docker build --build-arg MT5_SETUP_URL=<versioned installer> ..." >&2; \
+        echo "If this is still a wineserver wait, settle_wine is not in use -" >&2; \
+        echo "the installer itself returns, so suspect the wait before the setup." >&2; \
+        echo "MT5_SETUP_URL needs a *versioned* installer; the default path" >&2; \
+        echo "serves latest only, so leaving it empty cannot select a build." >&2; \
         echo "A longer wait is not the fix; raise MT5_INSTALL_TIMEOUT only if a" >&2; \
         echo "healthy install genuinely needs more than ${MT5_INSTALL_TIMEOUT}s here." >&2; \
       fi; \

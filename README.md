@@ -637,7 +637,8 @@ The project uses the following key variables in your `.env`:
 | `MT5_SERVER` | Your broker's server name (e.g. `Deriv-Demo`) | - |
 | `MT5_API_PORT` | Port for the FastAPI service | `8000` |
 | `API_KEY_SEED` | Seed for API key authentication | - |
-| `MT5_SETUP_URL` | Installer to fetch, for pinning a terminal build | MetaQuotes' *latest* |
+| `MT5_SETUP_URL` | Where the *first* install is fetched from. Cannot select a build: MetaQuotes serves only *latest* | MetaQuotes' *latest* |
+| `MT5_PIN_TERMINAL` | Restore the last terminal that proved itself; `0` lets an update stand | `1` |
 | `EA_FEED_ENABLED` | Listen for `TillTickFeed.mq5`, so the stream pushes instead of polling | `true` |
 | `EA_FEED_HOST` | Where that listener binds. **Loopback.** | `127.0.0.1` |
 | `EA_FEED_PORT` | Its port, which the EA's `Port` input must match | `18823` |
@@ -651,13 +652,26 @@ something new.
 
 It is overridable because a bad terminal build is a real failure mode - one
 build broke the Python binding's IPC where the previous one was fine - and
-testing that hypothesis means installing a specific version. Point
-`MT5_SETUP_URL` at a versioned installer to do it.
+testing that hypothesis means installing a specific version. **MetaQuotes
+publishes no versioned installer**, though: that URL serves only *latest*, so
+testing a specific build means serving an installer you archived yourself.
 
-**The pin holds.** `run-mt5.sh` writes `LiveUpdateMode=2` before the terminal's
-first launch, so it will not upgrade itself out from under the pin. And whatever
-is installed, `/health` reports `build`, so the version behind a regression is
-answerable from the data rather than from memory.
+**The pin does not hold, and the installer pin is not the defence.**
+`LiveUpdateMode=2` is written before the first launch and MetaTrader has
+replaced its own `terminal64.exe` anyway - twice, costing three days in
+September 2026 and five in December. There is also no versioned installer to
+pin to: MetaQuotes serves only *latest*.
+
+What works instead is keeping a copy. `MT5_PIN_TERMINAL=1` (the default)
+snapshots the binary before each launch and keeps that snapshot once `/health`
+reports a `build` for it - which is the proof that matters, because the build
+that cost five days ran a GUI for hours while answering nothing. It restores
+the copy whenever the file on disk is not the one that answered. Set `MT5_PIN_TERMINAL=0` before a deliberate
+reinstall, or the restore will revert it. `PROVEN_BUILD` in `/opt/wineprefix/mt5-pin`
+records
+the pinned size and sha256 in a plain file, readable without the IPC - which
+matters because `/health` reports `build` through `terminal_info()`, so the
+build is unknowable exactly when a bad one has taken the binding away.
 
 ## 📨 Pushing ticks instead of asking for them
 
