@@ -81,11 +81,10 @@ services:
       # the default because a URL that 404s stops the terminal installing at
       # all, which is worse - but pin it before any deliberate reinstall.
       MT5_SETUP_URL: ${MT5_SETUP_URL:-}
-      # Restore the last terminal that stayed up past login for five minutes,
-      # whenever the binary on disk is not that one. This is the only pin that
-      # works: there is no versioned installer to ask for, so a known-good build
-      # has to be kept rather than fetched. Set to 0 to let an update stand -
-      # needed if the broker ever refuses the pinned build.
+      # Restore the last terminal that stayed up past login for five minutes.
+      # The only pin that works, since MetaQuotes publishes no versioned
+      # installer: a known-good build is kept, not fetched. **Set to 0 before a
+      # deliberate reinstall with MT5_SETUP_URL**, or the restore reverts it.
       MT5_PIN_TERMINAL: ${MT5_PIN_TERMINAL:-1}
     env_file:
       - path: .env
@@ -116,11 +115,10 @@ services:
       # `MT5_PIN_TERMINAL` is the answer to this one - see run-mt5.sh.
       #
       # So this volume is insurance against a different failure than the one
-      # that happened. It is still worth having - a recreate does destroy the
-      # prefix, and both images bake a terminal in, so the one a recreate comes
-      # up on is the image's build rather than whatever the running one had
-      # updated itself to. The defence against the self-update is
-      # `ensure_algo_ini.py` and `toggle_algo.py`, not this.
+      # that happened, and it is still worth having: a recreate destroys the
+      # prefix, and the image has no terminal to fall back on, so a recreate
+      # means a fresh install of MetaQuotes' current build. The defence against
+      # the self-update is `MT5_PIN_TERMINAL`, not this.
       #
       # `ensure_algo_ini.py` now reasserts the switch before each launch, which
       # closes that specific hole. This closes the class: a recreate stops being
@@ -135,11 +133,10 @@ services:
       # its install branch and fetches whatever MetaQuotes ships that day.
       #
       # Which is the part worth knowing before trusting this: a fresh volume
-      # silently changes **which build runs**, from whatever the live terminal
-      # had updated itself to back to whatever the image was built against. That
-      # is a downgrade of unknown size, and build 6204 is on record breaking the
-      # Python binding's IPC while 6140 was fine. To keep a known-good terminal
-      # across a move to this volume, seed it from the running prefix first and
+      # changes **which build runs** to whatever MetaQuotes ships that day, not
+      # to a known image build. 6204 is on record breaking the binding's IPC
+      # where 6140 was fine, so to keep a known-good terminal across a move to
+      # this volume, seed it from the running prefix first and
       # let the image supply only the wine runtime.
       - mt5-wineprefix:/opt/wineprefix
     restart: unless-stopped

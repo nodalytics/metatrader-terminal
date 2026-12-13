@@ -5,6 +5,15 @@ on:
     branches: [main, dev]
   pull_request:
     branches: [main, dev]
+  # Dispatchable because the installer pin is otherwise unreachable from the
+  # only build path this repo has, and building 9.4GB by hand to test a build
+  # is not a reasonable ask.
+  workflow_dispatch:
+    inputs:
+      mt5_setup_url:
+        description: "Versioned MT5 installer to pin. Empty installs MetaQuotes' latest."
+        required: false
+        default: ""
 
 concurrency:
   group: docker-${{ github.ref }}
@@ -130,6 +139,8 @@ jobs:
           load: true
           tags: mt5-terminal:ci
           labels: ${{ steps.meta.outputs.labels }}
+          build-args: |
+            MT5_SETUP_URL=${{ github.event.inputs.mt5_setup_url || '' }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
