@@ -1,10 +1,25 @@
 name: Docker Build & Test
 
+# **Only what the image is built from triggers a build.** The build takes about
+# 15 minutes, of which 4 is MetaTrader's own installer, so a docs or packaging
+# change should not pay for it. The list is an allowlist rather than
+# `paths-ignore` because `context:` below is `MT5`, and the MCP job here reads
+# `mcp-server` - a new top-level directory is not in the image until added here.
+# Never make this workflow a *required* check: a filtered-out run never reports,
+# and a required check that never reports blocks the pull request for good.
 on:
   push:
     branches: [main, dev]
+    paths:
+      - 'MT5/**'
+      - 'mcp-server/**'
+      - '.github/workflows/docker.yml'
   pull_request:
     branches: [main, dev]
+    paths:
+      - 'MT5/**'
+      - 'mcp-server/**'
+      - '.github/workflows/docker.yml'
 
 concurrency:
   group: docker-${{ github.ref }}
@@ -133,17 +148,41 @@ jobs:
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
-      # **The image size, reported where a change to it is visible.**
-      # On 2026-11-05 it was measured at 9.41GB, of which 2.96GB is a Wine
-      # install layered over the base's own and 1.84GB is the base's copy that
-      # the first one supersedes. A 9GB pull is also what made the deploy's
-      # 300s health window expire, so this is an operational number and not
-      # housekeeping - and nothing reported it until something went wrong.
+      # **Two different numbers, so both are labelled.** This is what the daemon
+      # stores and a pull transfers; the step below sums the files on disk, and on
+      # this image the two differ by about 3GB. A 9GB pull is what made the deploy's
+      # 300s health window expire, so the stored figure is the operational one - but
+      # only the file sum says what is actually worth deleting.
       - name: Report the image size
         run: |
           size=$(docker image inspect mt5-terminal:ci --format '{{.Size}}')
-          printf 'image: %s bytes (%.2f GB)\n' "$size" "$(echo "$size" | awk '{print $1/1e9}')"
-          echo "### Image size: $(echo "$size" | awk '{printf "%.2f GB", $1/1e9}')" >> "$GITHUB_STEP_SUMMARY"
+          printf 'image as stored: %s bytes (%.2f GB)\n' "$size" "$(echo "$size" | awk '{print $1/1e9}')"
+          echo "### Image as stored: $(echo "$size" | awk '{printf "%.2f GB", $1/1e9}')" >> "$GITHUB_STEP_SUMMARY"
+
+      # **Itemised, because one number cannot be acted on.** The Dockerfile's 9.41GB
+      # note predates the flatten and no build had succeeded since to recheck it.
+      # This prints where the bytes sit, which is the only form the question can be
+      # answered in. The pgrep line checks the flatten kept procps, which
+      # `terminal_running` needs and an earlier image shipped without.
+      - name: Report where the bytes are
+        run: |
+          echo '### Where the bytes are' >> "$GITHUB_STEP_SUMMARY"
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+          docker run --rm --entrypoint /bin/sh mt5-terminal:ci -c '
+            echo "-- on disk, in total --"
+            du -xsh / 2>/dev/null
+            echo "-- top directories --"
+            du -xsh /* 2>/dev/null | sort -rh | head -12
+            echo "-- wine trees --"
+            for d in /opt/wine-stable /opt/wine-devel /usr/lib/wine                      /opt/wine-stable/lib/wine/i386-unix                      /opt/wine-stable/lib/wine/i386-windows                      /opt/wine-stable/lib/wine/x86_64-unix                      /opt/wine-stable/lib/wine/x86_64-windows                      /opt/wine-stable/share/wine/mono                      /opt/wine-stable/share/wine/gecko                      /opt/wineprefix; do
+              [ -e "$d" ] && du -xsh "$d" 2>/dev/null
+            done
+            echo "-- which wine runs, and its version --"
+            command -v wine; wine --version 2>/dev/null
+            echo "-- is pgrep present? terminal_running needs it --"
+            command -v pgrep || echo "pgrep ABSENT"
+          ' 2>&1 | tee -a "$GITHUB_STEP_SUMMARY"
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
 
       # Step 2: Smoke test
       - name: Smoke test — container starts
