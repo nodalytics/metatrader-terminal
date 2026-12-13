@@ -1,5 +1,18 @@
 #!/bin/bash
 
+# **`wineserver -w` is the hang, not the installer.** WebView2's install leaves
+# `MicrosoftEdgeUpdate.exe` resident, and `-w` waits for every wine process, so
+# it never returns. Proved 2026-12-13 in a clean container: install_rc=0 then
+# `-w` timing out at 124, with EdgeUpdate holding the prefix. At build time a
+# kill is right; at runtime the API lives here too, so only bound the wait.
+settle_wine() {
+    if [ "$BUILD_MODE" = "1" ]; then
+        wineserver -k 2>/dev/null || true
+    else
+        timeout 60 wineserver -w 2>/dev/null || true
+    fi
+}
+
 # Only install if not already present
 if [ ! -f "/opt/wineprefix/drive_c/Metatrader-5/terminal64.exe" ]; then
     echo "MetaTrader 5 not found. Starting installation..."
@@ -53,11 +66,12 @@ if [ ! -f "/opt/wineprefix/drive_c/Metatrader-5/terminal64.exe" ]; then
 
     # Install WebView2
     wine MicrosoftEdgeWebview2Setup.exe /silent /install
-    wineserver -w
+    settle_wine
 
-    # Install MT5
+    # Install MT5. **Returns 1 on success**, measured, so a future error check
+    # here must test for the installed binary rather than the exit status.
     wine mt5setup.exe /auto /path:"C:\Metatrader-5"
-    wineserver -w
+    settle_wine
 
     # Ask the terminal not to self-update, before any launch, so it does not
     # move to a build newer than the pinned MetaTrader5 Python library
