@@ -145,11 +145,11 @@ jobs:
           printf 'image: %s bytes (%.2f GB)\n' "$size" "$(echo "$size" | awk '{print $1/1e9}')"
           echo "### Image size: $(echo "$size" | awk '{printf "%.2f GB", $1/1e9}')" >> "$GITHUB_STEP_SUMMARY"
 
-      # **Itemised, because one number cannot be acted on.** The note above
-      # attributes 4.8GB to Wine installed twice, but the flatten below the
-      # Dockerfile exists to drop exactly what a later layer superseded - so
-      # either the two Wines sit at different paths and both ship, or that
-      # attribution predates the flatten. This says which.
+      # **Itemised, because one number cannot be acted on.** The Dockerfile's
+      # 9.41GB note predates the flatten: the first build to succeed since
+      # measures 1.73GB, so the duplicated Wine is already gone. This says
+      # where the rest sits. The pgrep line checks the flatten kept procps,
+      # which `terminal_running` needs and an earlier image shipped without.
       - name: Report where the bytes are
         run: |
           echo '### Where the bytes are' >> "$GITHUB_STEP_SUMMARY"
