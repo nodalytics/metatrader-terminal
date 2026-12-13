@@ -401,9 +401,10 @@ def test_the_pin_promotes_the_snapshot_not_the_file_left_behind():
     before = text.split('echo "Launching MetaTrader 5..."')[0]
     # Restore first, then snapshot what is actually about to run.
     assert before.rindex("restore_proven_terminal") < before.rindex("snapshot_candidate")
-    after = text.split('echo "Launching MetaTrader 5..."')[1]
-    assert "promote_candidate" in after
-    assert "$MT5_CANDIDATE" in text and "cp -pf \"$MT5_CANDIDATE\"" in text
+    # The pin is written from the snapshot, never from the binary on disk: an
+    # update rewrites that one before the terminal exits.
+    assert 'cp -pf "$MT5_CANDIDATE" "$MT5_PINNED.tmp"' in text
+    assert 'cp -pf "$MT5_EXE" "$MT5_PINNED' not in text
 
 
 def test_promotion_needs_proof_the_binding_answered():
