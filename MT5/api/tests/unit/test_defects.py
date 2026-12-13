@@ -629,3 +629,21 @@ def test_a_path_filter_names_something_that_exists():
         for glob in globs:
             root = glob.split("*")[0].rstrip("/")
             assert (repo / root).exists(), f"{name}.yml: {glob} matches nothing"
+
+def test_only_the_gate_writes_the_login_marker():
+    # **The marker is what starts the API, so whatever writes it decides.**
+    # `auto_login.py` wrote it just before printing the line the wrapper waits
+    # on, so the API came up, took the only MT5 binding, and `toggle_algo.py`
+    # could never read `terminal_info()`. The AutoTrading assert then failed
+    # on every boot while a marker existed anyway.
+    from pathlib import Path
+
+    assets = Path(__file__).resolve().parents[3] / "assets"
+    login = (assets / "auto_login.py").read_text()
+    assert "login_complete" not in login, "auto_login.py must not write the marker"
+
+    wrapper = (assets / "auto_login_wrapper.sh").read_text()
+    writes = wrapper.count('echo "1" > "$LOGIN_MARKER"')
+    assert writes == 1, f"the wrapper should write the marker exactly once, not {writes}"
+    # And it must write it only after the confirmation, never before.
+    assert wrapper.index("confirm_autotrading") < wrapper.index('echo "1" > "$LOGIN_MARKER"')

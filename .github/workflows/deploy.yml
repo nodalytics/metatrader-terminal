@@ -61,6 +61,11 @@ jobs:
           target: "~/.mt5-deploy-staging"
           strip_components: 1
 
+      # **30m, because the default is 10 and the pull alone can exceed it.**
+      # appleboy/ssh-action kills the script at `command_timeout` and reports
+      # "Run Command Timeout", which reads like the box refused rather than
+      # like a clock running out. On 2026-12-13 this step died mid-pull: the
+      # run went red and the host kept the image from five weeks earlier.
       - name: Deploy services and update server config
         uses: appleboy/ssh-action@v1.0.3
         env:
@@ -69,6 +74,7 @@ jobs:
           host: ${{ secrets.SSH_HOST }}
           username: ${{ secrets.SSH_USER }}
           key: ${{ secrets.SSH_KEY }}
+          command_timeout: 30m
           envs: TAG
           script: |
             set -euo pipefail
@@ -150,12 +156,16 @@ jobs:
             docker image prune -af
             docker builder prune -f --filter "until=48h"
 
+      # **15m against a 600s deadline below.** The wait was raised to 600s
+      # without raising this, so the action's 10m default could expire first
+      # and fail a deploy that was still inside its own allowance.
       - name: Prove it came back up
         uses: appleboy/ssh-action@v1.0.3
         with:
           host: ${{ secrets.SSH_HOST }}
           username: ${{ secrets.SSH_USER }}
           key: ${{ secrets.SSH_KEY }}
+          command_timeout: 15m
           script: |
             set -euo pipefail
             # The compose working directory is a label on the running
