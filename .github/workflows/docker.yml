@@ -1,10 +1,25 @@
 name: Docker Build & Test
 
+# **Only what the image is built from triggers a build.** The build takes about
+# 15 minutes, of which 4 is MetaTrader's own installer, so a docs or packaging
+# change should not pay for it. The list is an allowlist rather than
+# `paths-ignore` because `context:` below is `MT5`, and the MCP job here reads
+# `mcp-server` - a new top-level directory is not in the image until added here.
+# Never make this workflow a *required* check: a filtered-out run never reports,
+# and a required check that never reports blocks the pull request for good.
 on:
   push:
     branches: [main, dev]
+    paths:
+      - 'MT5/**'
+      - 'mcp-server/**'
+      - '.github/workflows/docker.yml'
   pull_request:
     branches: [main, dev]
+    paths:
+      - 'MT5/**'
+      - 'mcp-server/**'
+      - '.github/workflows/docker.yml'
 
 concurrency:
   group: docker-${{ github.ref }}

@@ -12,11 +12,26 @@
 # alongside these; it is a deployed service, built by `docker.yml`.
 name: Packages
 
+# **Only the workspace triggers this.** `uv lock --check` reads the root
+# `pyproject.toml` and `uv.lock`, so both belong in the list alongside the two
+# members; a README change does not.
 on:
   push:
     branches: [main, dev]
+    paths:
+      - 'mcp-server/**'
+      - 'nautilus-mt5/**'
+      - 'pyproject.toml'
+      - 'uv.lock'
+      - '.github/workflows/packages.yml'
   pull_request:
     branches: [main, dev]
+    paths:
+      - 'mcp-server/**'
+      - 'nautilus-mt5/**'
+      - 'pyproject.toml'
+      - 'uv.lock'
+      - '.github/workflows/packages.yml'
 
 concurrency:
   group: packages-${{ github.ref }}
