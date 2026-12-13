@@ -2,68 +2,129 @@
 
 MT5_DIR="/opt/wineprefix/drive_c/Metatrader-5"
 MT5_EXE="$MT5_DIR/terminal64.exe"
-MT5_PINNED="$MT5_DIR/terminal64.proven.exe"
-MT5_CANDIDATE="$MT5_DIR/terminal64.candidate.exe"
-MT5_BUILD_FILE="$MT5_DIR/PROVEN_BUILD"
+
+# The pin lives outside `C:\Metatrader-5`, because MetaTrader's own updater
+# rewrites that directory - the exact agent this defends against - and a pin it
+# can delete is no pin at all.
+MT5_PIN_DIR="/opt/wineprefix/mt5-pin"
+MT5_PINNED="$MT5_PIN_DIR/terminal64.proven.exe"
+MT5_CANDIDATE="$MT5_PIN_DIR/terminal64.candidate.exe"
+MT5_BUILD_FILE="$MT5_PIN_DIR/PROVEN_BUILD"
+MT5_MIN_BYTES=${MT5_MIN_BYTES:-52428800}
+# The API writes this once `mt5.initialize()` has returned. Uptime cannot stand
+# in for it: 6204 broke the binding while the GUI ran for hours.
+IPC_MARKER=${MT5_IPC_MARKER:-/tmp/ipc_proven}
 MT5_RESTORES=0
 MT5_RESTORE_CAP=3
+MT5_SNAPSHOT_OK=0
 JUST_INSTALLED=0
+mkdir -p "$MT5_PIN_DIR" 2>/dev/null || true
+
+# **A name appearing is not an install finishing.** `terminal64.exe` is created
+# at zero bytes and filled as the installer extracts, so polling for the name
+# and then killing the prefix destroys the install mid-write. Wait for the size
+# to stop moving above a floor instead.
+wait_for_install() {
+    local want="$1" deadline="$2"
+    local waited=0 size=0 last=-1 stable=0
+    while [ "$waited" -lt "$deadline" ]; do
+        size=$(stat -c '%s' "$want" 2>/dev/null || echo 0)
+        if [ "$size" -ge "$MT5_MIN_BYTES" ] && [ "$size" = "$last" ]; then
+            stable=$((stable + 1))
+            [ "$stable" -ge 3 ] && return 0
+        else
+            stable=0
+        fi
+        last="$size"
+        sleep 2
+        waited=$((waited + 2))
+    done
+    return 1
+}
 
 # `wineserver -w` never returns: WebView2 leaves `MicrosoftEdgeUpdate.exe`
-# resident and `-w` waits for every wine process. At build time wait for the
-# artifact then kill, because these installers hand off to a child and return
-# at once; at runtime the API is a wine process here, so only bound the wait.
+# resident and `-w` waits for every wine process. WebView2 offers no artifact
+# worth guessing at, so bound the wait and then take the prefix down; at
+# runtime the API is a wine process here, so bound it and never kill.
 settle_wine() {
-    want="$1"
     if [ "$BUILD_MODE" = "1" ]; then
-        waited=0
-        while [ -n "$want" ] && [ ! -e "$want" ] && [ "$waited" -lt 600 ]; do
-            sleep 2
-            waited=$((waited + 2))
-        done
+        timeout "${1:-120}" wineserver -w 2>/dev/null || true
         wineserver -k 2>/dev/null || true
     else
         timeout 60 wineserver -w 2>/dev/null || true
     fi
 }
 
+# Same size and mtime is taken as identical, because `cmp` on two 120MB files
+# runs on every pass of a loop that can spin every two seconds. `cp -p` below
+# keeps the mtime, so the steady state never reads either file.
+same_file() {
+    local a="$1" b="$2" sa sb
+    [ -f "$a" ] && [ -f "$b" ] || return 1
+    # Nanoseconds, because only the `cp -p` below makes two files share an
+    # mtime: an update writes its own, so a second-granularity match could
+    # call a same-sized replacement identical and skip the restore.
+    sa=$(stat -c '%s %.9Y' "$a" 2>/dev/null) || return 1
+    sb=$(stat -c '%s %.9Y' "$b" 2>/dev/null) || return 1
+    [ "$sa" = "$sb" ] && return 0
+    [ "${sa%% *}" = "${sb%% *}" ] || return 1
+    cmp -s "$a" "$b" 2>/dev/null
+}
+
 # Snapshot before the run and promote after it. A self-update replaces the
 # binary and *then* exits, so reading the file back once wine returns pins the
 # build that broke rather than the one that proved itself.
 snapshot_candidate() {
-    [ -f "$MT5_EXE" ] || return 0
-    cp -f "$MT5_EXE" "$MT5_CANDIDATE.tmp" 2>/dev/null &&
-        mv -f "$MT5_CANDIDATE.tmp" "$MT5_CANDIDATE" 2>/dev/null ||
-        echo "could not snapshot the terminal before launch" >&2
+    MT5_SNAPSHOT_OK=0
+    [ -s "$MT5_EXE" ] || return 0
+    if same_file "$MT5_EXE" "$MT5_CANDIDATE"; then
+        MT5_SNAPSHOT_OK=1
+        return 0
+    fi
+    if cp -pf "$MT5_EXE" "$MT5_CANDIDATE.tmp" 2>/dev/null &&
+        mv -f "$MT5_CANDIDATE.tmp" "$MT5_CANDIDATE" 2>/dev/null; then
+        MT5_SNAPSHOT_OK=1
+        return 0
+    fi
+    # A flag, not a deletion: on a full or read-only volume the `rm` fails too,
+    # and a stale candidate would then be pinned as the terminal that just ran.
+    rm -f "$MT5_CANDIDATE" "$MT5_CANDIDATE.tmp" 2>/dev/null || true
+    echo "could not snapshot the terminal before launch - nothing will be pinned" >&2
 }
 
 # Written through a temporary name, because a copy interrupted half-way is a
 # pin that overwrites a working terminal on every launch afterwards.
 promote_candidate() {
-    [ -f "$MT5_CANDIDATE" ] || return 0
-    cmp -s "$MT5_CANDIDATE" "$MT5_PINNED" 2>/dev/null && return 0
-    cp -f "$MT5_CANDIDATE" "$MT5_PINNED.tmp" 2>/dev/null &&
+    [ "$MT5_SNAPSHOT_OK" = "1" ] || return 0
+    [ -s "$MT5_CANDIDATE" ] || return 0
+    # Before the equality check: this is the steady state after a restore, and
+    # a counter that only resets further down never resets at all.
+    MT5_RESTORES=0
+    same_file "$MT5_CANDIDATE" "$MT5_PINNED" && return 0
+    cp -pf "$MT5_CANDIDATE" "$MT5_PINNED.tmp" 2>/dev/null &&
         mv -f "$MT5_PINNED.tmp" "$MT5_PINNED" 2>/dev/null || {
+            rm -f "$MT5_PINNED.tmp" 2>/dev/null || true
             echo "could not pin the terminal that ran" >&2
             return 1
         }
     {
-        echo "size=$(stat -c %s "$MT5_PINNED" 2>/dev/null)"
+        echo "size=$(stat -c '%s' "$MT5_PINNED" 2>/dev/null)"
         echo "sha256=$(sha256sum "$MT5_PINNED" 2>/dev/null | cut -d' ' -f1)"
         echo "proven_at=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+        cat "$IPC_MARKER" 2>/dev/null || true
     } > "$MT5_BUILD_FILE.tmp" 2>/dev/null &&
         mv -f "$MT5_BUILD_FILE.tmp" "$MT5_BUILD_FILE" 2>/dev/null ||
         echo "pinned the terminal but could not record which build it is" >&2
-    MT5_RESTORES=0
     echo "pinned the terminal that ran: $(tr '\n' ' ' < "$MT5_BUILD_FILE" 2>/dev/null)"
 }
 
 # A pin is only trustworthy if it still matches the sha256 recorded with it.
 pin_is_sound() {
+    local recorded
     [ -s "$MT5_PINNED" ] && [ -f "$MT5_BUILD_FILE" ] || return 1
-    want=$(sed -n 's/^sha256=//p' "$MT5_BUILD_FILE" 2>/dev/null)
-    [ -n "$want" ] || return 1
-    [ "$want" = "$(sha256sum "$MT5_PINNED" 2>/dev/null | cut -d' ' -f1)" ]
+    recorded=$(sed -n 's/^sha256=//p' "$MT5_BUILD_FILE" 2>/dev/null)
+    [ -n "$recorded" ] || return 1
+    [ "$recorded" = "$(sha256sum "$MT5_PINNED" 2>/dev/null | cut -d' ' -f1)" ]
 }
 
 # Capped, because restoring one file out of an update leaves an old terminal
@@ -72,8 +133,8 @@ pin_is_sound() {
 restore_proven_terminal() {
     [ "${MT5_PIN_TERMINAL:-1}" = "1" ] || return 0
     [ "$JUST_INSTALLED" = "1" ] && return 0
-    [ -f "$MT5_PINNED" ] || return 0
-    cmp -s "$MT5_EXE" "$MT5_PINNED" 2>/dev/null && return 0
+    [ -s "$MT5_PINNED" ] || return 0
+    same_file "$MT5_EXE" "$MT5_PINNED" && return 0
     if ! pin_is_sound; then
         echo "the pinned terminal does not match its recorded sha256 - not restoring" >&2
         return 0
@@ -84,13 +145,17 @@ restore_proven_terminal() {
     fi
     MT5_RESTORES=$((MT5_RESTORES + 1))
     echo "terminal64.exe is not the build that last ran - restoring the pin ($MT5_RESTORES/$MT5_RESTORE_CAP)" >&2
-    cp -f "$MT5_PINNED" "$MT5_EXE.tmp" 2>/dev/null &&
-        mv -f "$MT5_EXE.tmp" "$MT5_EXE" 2>/dev/null ||
-        echo "could not restore the pin - launching what is there" >&2
+    cp -pf "$MT5_PINNED" "$MT5_EXE.tmp" 2>/dev/null &&
+        mv -f "$MT5_EXE.tmp" "$MT5_EXE" 2>/dev/null || {
+            rm -f "$MT5_EXE.tmp" 2>/dev/null || true
+            echo "could not restore the pin - launching what is there" >&2
+        }
 }
 
 # Only install if not already present
-if [ ! -f "/opt/wineprefix/drive_c/Metatrader-5/terminal64.exe" ]; then
+# Size, not existence: a killed or truncated install leaves a stub, and `-f`
+# would call that installed and launch it forever.
+if [ "$(stat -c '%s' "$MT5_EXE" 2>/dev/null || echo 0)" -lt "$MT5_MIN_BYTES" ]; then
     echo "MetaTrader 5 not found. Starting installation..."
 
     # MetaTrader download url.
@@ -138,9 +203,9 @@ if [ ! -f "/opt/wineprefix/drive_c/Metatrader-5/terminal64.exe" ]; then
     # bounds only idle time, so a trickling CDN never trips it.
     WGET="wget -q --timeout=60 --read-timeout=60 --tries=3 --waitretry=15"
     rm -f mt5setup.exe MicrosoftEdgeWebview2Setup.exe mt5setup.exe.* MicrosoftEdgeWebview2Setup.exe.*
-    timeout 600 $WGET -O mt5setup.exe "$URL" ||
+    timeout 300 $WGET -O mt5setup.exe "$URL" ||
         { echo "could not fetch the MT5 installer: $URL" >&2; rm -f mt5setup.exe; exit 1; }
-    timeout 600 $WGET -O MicrosoftEdgeWebview2Setup.exe "$URL_WEBVIEW" ||
+    timeout 300 $WGET -O MicrosoftEdgeWebview2Setup.exe "$URL_WEBVIEW" ||
         { echo "could not fetch WebView2: $URL_WEBVIEW" >&2; rm -f MicrosoftEdgeWebview2Setup.exe; exit 1; }
 
     # Set environment to Windows 10
@@ -148,12 +213,14 @@ if [ ! -f "/opt/wineprefix/drive_c/Metatrader-5/terminal64.exe" ]; then
 
     # Install WebView2
     wine MicrosoftEdgeWebview2Setup.exe /silent /install
-    settle_wine "/opt/wineprefix/drive_c/Program Files (x86)/Microsoft/EdgeWebView"
+    settle_wine 120
 
     # `mt5setup.exe` returns **1 on success**, measured, so the check below
     # tests for the installed binary and never its exit status.
     wine mt5setup.exe /auto /path:"C:\Metatrader-5"
-    settle_wine "$MT5_EXE"
+    wait_for_install "$MT5_EXE" "${MT5_ARTIFACT_WAIT:-600}" ||
+        echo "the MT5 install never settled; continuing to the size check" >&2
+    settle_wine 60
 
     # Ask the terminal not to self-update, before any launch, so it does not
     # move to a build newer than the pinned MetaTrader5 Python library
@@ -176,8 +243,12 @@ if [ ! -f "/opt/wineprefix/drive_c/Metatrader-5/terminal64.exe" ]; then
     # says whether it worked, so without this a 403, a killed child or a stub
     # publishes a green image whose prefix has no terminal - the exact state
     # the live image shipped in.
-    if [ ! -s "$MT5_EXE" ]; then
-        echo "the installer ran but produced no terminal64.exe - refusing to continue" >&2
+    INSTALLED_BYTES=$(stat -c '%s' "$MT5_EXE" 2>/dev/null || echo 0)
+    if [ "$INSTALLED_BYTES" -lt "$MT5_MIN_BYTES" ]; then
+        echo "the installer produced no usable terminal ($INSTALLED_BYTES bytes)" >&2
+        # supervisord restarts this script, so back off: a tight loop would
+        # re-download the installer every few seconds.
+        sleep "${MT5_INSTALL_BACKOFF:-30}"
         exit 1
     fi
     JUST_INSTALLED=1
@@ -257,6 +328,9 @@ while true; do
     # actually about to run.
     restore_proven_terminal
     snapshot_candidate
+    # Cleared per launch, not per container: a marker that outlives the run it
+    # describes is exactly as stale as the login one.
+    rm -f "$IPC_MARKER" 2>/dev/null || true
 
     echo "Launching MetaTrader 5..."
     LAUNCHED_AT=$(date +%s)
@@ -264,10 +338,11 @@ while true; do
     EXIT_CODE=$?
     RAN_FOR=$(( $(date +%s) - LAUNCHED_AT ))
 
-    # Proved by running: a build is pinned only once it has stayed up past
-    # login for five minutes, and what gets pinned is the pre-launch snapshot,
-    # never the file on disk now - an update rewrites that before exiting.
-    if [ -f "$LOGIN_MARKER" ] && [ "$RAN_FOR" -ge 300 ]; then
+    # **Proved by answering, not by staying up.** The binding returning is the
+    # property 6204 broke while the GUI ran for hours, so promotion needs the
+    # API's marker too. What gets pinned is the pre-launch snapshot, never the
+    # file on disk now - an update rewrites that before exiting.
+    if [ -f "$LOGIN_MARKER" ] && [ -s "$IPC_MARKER" ] && [ "$RAN_FOR" -ge 300 ]; then
         promote_candidate
     fi
     JUST_INSTALLED=0

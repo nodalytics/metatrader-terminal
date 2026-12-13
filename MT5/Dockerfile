@@ -77,6 +77,7 @@ RUN echo 'deb http://archive.debian.org/debian bullseye main' > /etc/apt/sources
     rsync \
     xdg-utils \
     htop \
+    procps \
     tar \
     xzip \
     gzip \
@@ -116,7 +117,7 @@ ARG MT5_SETUP_URL=""
 # An install that cannot finish is a build that cannot finish, and a six-hour
 # cancellation tells you nothing while blocking every deploy behind it. This
 # fails in minutes and says what to try instead.
-ARG MT5_INSTALL_TIMEOUT=900
+ARG MT5_INSTALL_TIMEOUT=2400
 COPY assets/run-mt5.sh /tmp/run-mt5.sh
 RUN chmod +x /tmp/run-mt5.sh && \
     { BUILD_MODE=1 MT5_SETUP_URL="${MT5_SETUP_URL}" \

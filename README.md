@@ -636,7 +636,7 @@ The project uses the following key variables in your `.env`:
 | `MT5_SERVER` | Your broker's server name (e.g. `Deriv-Demo`) | - |
 | `MT5_API_PORT` | Port for the FastAPI service | `8000` |
 | `API_KEY_SEED` | Seed for API key authentication | - |
-| `MT5_SETUP_URL` | Installer to fetch, for pinning a terminal build | MetaQuotes' *latest* |
+| `MT5_SETUP_URL` | Where the *first* install is fetched from. Cannot select a build: MetaQuotes serves only *latest* | MetaQuotes' *latest* |
 | `MT5_PIN_TERMINAL` | Restore the last terminal that proved itself; `0` lets an update stand | `1` |
 | `EA_FEED_ENABLED` | Listen for `TillTickFeed.mq5`, so the stream pushes instead of polling | `true` |
 | `EA_FEED_HOST` | Where that listener binds. **Loopback.** | `127.0.0.1` |
@@ -651,8 +651,9 @@ something new.
 
 It is overridable because a bad terminal build is a real failure mode - one
 build broke the Python binding's IPC where the previous one was fine - and
-testing that hypothesis means installing a specific version. Point
-`MT5_SETUP_URL` at a versioned installer to do it.
+testing that hypothesis means installing a specific version. **MetaQuotes
+publishes no versioned installer**, though: that URL serves only *latest*, so
+testing a specific build means serving an installer you archived yourself.
 
 **The pin does not hold, and the installer pin is not the defence.**
 `LiveUpdateMode=2` is written before the first launch and MetaTrader has
@@ -664,7 +665,8 @@ What works instead is keeping a copy. `MT5_PIN_TERMINAL=1` (the default)
 snapshots the binary before each launch and promotes that snapshot once it has
 stayed up past login for five minutes, restoring it whenever the file on disk
 is not the build that last ran. Set `MT5_PIN_TERMINAL=0` before a deliberate
-reinstall, or the restore will revert it. `PROVEN_BUILD` in the prefix records
+reinstall, or the restore will revert it. `PROVEN_BUILD` in `/opt/wineprefix/mt5-pin`
+records
 the pinned size and sha256 in a plain file, readable without the IPC - which
 matters because `/health` reports `build` through `terminal_info()`, so the
 build is unknowable exactly when a bad one has taken the binding away.

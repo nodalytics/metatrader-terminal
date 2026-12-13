@@ -8,8 +8,24 @@ from app.utils.config import settings
 
 logger = logging.getLogger(__name__)
 
+
+def _record_proven_ipc(info) -> None:
+    """Record that the Python binding answered, and on which build."""
+    try:
+        build = getattr(info, "build", None) if info is not None else None
+        with open(IPC_MARKER, "w") as handle:
+            handle.write(f"build={build}\n")
+    except OSError:
+        logger.debug("could not write the IPC marker", exc_info=True)
+
 LOGIN_MARKER = "/tmp/login_complete"
 MT5_PATH = "C:\\Metatrader-5\\terminal64.exe"
+
+#: Written once `mt5.initialize()` has actually returned, because uptime does
+#: not prove the binding works: a build whose IPC is dead still opens a GUI for
+#: hours. `run-mt5.sh` pins the terminal only when this exists, and takes the
+#: build number from it - the one moment the build is knowable at all.
+IPC_MARKER = os.environ.get("MT5_IPC_MARKER", "/tmp/ipc_proven")
 MAX_IPC_RETRIES = 1
 
 #: MT5 result codes that restarting cannot fix.
@@ -109,6 +125,7 @@ class MT5Connector:
                 # Check algo trading status (informational only —
                 # auto-login enables it via VNC Ctrl+E)
                 info = mt5.terminal_info()
+                _record_proven_ipc(info)
                 if info and not info.trade_allowed:
                     logger.warning(
                         "Algo trading is currently disabled — "

@@ -90,10 +90,10 @@ https://download.docker.com/linux/ubuntu $(. /etc/os-release && echo "$VERSION_C
   > /etc/apt/sources.list.d/docker.list
 apt-get update
 apt-get install -y docker-ce docker-ce-cli containerd.io docker-compose-plugin
-# The terminal image is **10.3GB** - it bakes the Kasm desktop and a 2.3GB Wine
-# prefix with a terminal64.exe already in it - so pull now, or the first `up`
-# is also a 10GB download. Measured on the first provision; an earlier version
-# of this comment guessed 3GB.
+# The terminal image is **~9.4GB** - mostly the Wine runtime and wine-python -
+# so pull now, or the first `up` is also a 9GB download. Measured 2026-11-05 at
+# 9.41GB. Images built before 2026-12-13 carry no terminal64.exe despite an
+# earlier version of this comment; the prefix alone is 1.8GB.
 docker pull --platform linux/amd64 ghcr.io/nodalytics/mt5-terminal:latest || true
 touch /var/lib/mt5-provisioned
 SH

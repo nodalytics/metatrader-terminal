@@ -380,6 +380,61 @@ def test_the_launcher_does_not_spawn_a_second_terminal():
     assert "if terminal_running; then" in before
 
 
+def test_the_launcher_can_actually_see_a_running_terminal():
+    """`terminal_running()` is `pgrep -f`, and `procps` was not in the image -
+    so it returned false forever, the loop relaunched a terminal that was
+    already up, and **16 concurrent terminal64.exe** were found on the box.
+    The test above asserts the call exists; this asserts it can run."""
+    from pathlib import Path
+
+    dockerfile = Path(__file__).resolve().parents[3] / "Dockerfile"
+    assert "procps" in dockerfile.read_text(), "pgrep must exist for the guard to guard"
+
+
+def test_the_pin_promotes_the_snapshot_not_the_file_left_behind():
+    """A self-update replaces `terminal64.exe` and *then* exits, so reading the
+    binary back after wine returns pins the build that broke - the 2026-12-08
+    sequence, five days down. Promotion has to use the pre-launch copy."""
+    from pathlib import Path
+
+    text = (Path(__file__).resolve().parents[3] / "assets" / "run-mt5.sh").read_text()
+    before = text.split('echo "Launching MetaTrader 5..."')[0]
+    # Restore first, then snapshot what is actually about to run.
+    assert before.rindex("restore_proven_terminal") < before.rindex("snapshot_candidate")
+    after = text.split('echo "Launching MetaTrader 5..."')[1]
+    assert "promote_candidate" in after
+    assert "$MT5_CANDIDATE" in text and "cp -pf \"$MT5_CANDIDATE\"" in text
+
+
+def test_promotion_needs_proof_the_binding_answered():
+    """Uptime does not prove the IPC works: build 6204 broke the binding while
+    the GUI ran for hours. Promotion gates on a marker the API writes after
+    `mt5.initialize()` returns, cleared before each launch."""
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[3]
+    launcher = (root / "assets" / "run-mt5.sh").read_text()
+    gate = [ln for ln in launcher.splitlines() if "RAN_FOR" in ln and "-ge 300" in ln]
+    assert gate and "$IPC_MARKER" in gate[0], "promotion must require the IPC marker"
+    assert 'rm -f "$IPC_MARKER"' in launcher, "the marker must be per-launch, not per-container"
+    connector = (root / "api" / "app" / "services" / "connector.py").read_text()
+    assert "IPC_MARKER" in connector and "_record_proven_ipc" in connector
+
+
+def test_an_install_that_produced_no_terminal_fails():
+    """Neither installer's exit status says whether it worked - `mt5setup.exe`
+    returns 1 on success - so without a size check the build published a prefix
+    with no terminal in it, which is how the live image came to have none."""
+    from pathlib import Path
+
+    text = (Path(__file__).resolve().parents[3] / "assets" / "run-mt5.sh").read_text()
+    assert "MT5_MIN_BYTES" in text, "a size floor, because a stub is not an install"
+    assert "wait_for_install" in text, "a name appearing is not an install finishing"
+    assert text.count("exit 1") >= 1
+    # The already-installed guard must use the same floor, or a stub reads as installed.
+    assert '-lt "$MT5_MIN_BYTES"' in text
+
+
 def test_a_quiet_market_is_an_empty_list_not_a_crash(app_client, terminal):
     """`copy_rates_*` returning an empty array is normal - a closed session, a
     window with no bars in it - and the routes turned it into a 500.

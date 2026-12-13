@@ -126,18 +126,17 @@ services:
       # MT5_LOGIN/MT5_PASSWORD/MT5_SERVER above, not from the prefix - so what
       # was being lost was the install, the charts and the switch, not access.
       #
-      # **The image bakes no terminal, and an earlier version of this said it
-      # did.** Checked 2026-12-13: the image's prefix is 1.8GB of wine runtime
-      # and wine-python site-packages, with no `terminal64.exe` at all. So a
-      # fresh volume does *not* come up on an image build - `run-mt5.sh` takes
-      # its install branch and fetches whatever MetaQuotes ships that day.
+      # **Images built before 2026-12-13 bake no terminal**, though an earlier
+      # version of this said they did: that prefix is 1.8GB of wine runtime and
+      # wine-python with no `terminal64.exe` at all, so a fresh volume takes
+      # `run-mt5.sh`'s install branch instead. Builds from that date on fail
+      # unless the install produced one, so a green image does contain it.
       #
-      # Which is the part worth knowing before trusting this: a fresh volume
-      # changes **which build runs** to whatever MetaQuotes ships that day, not
-      # to a known image build. 6204 is on record breaking the binding's IPC
-      # where 6140 was fine, so to keep a known-good terminal across a move to
-      # this volume, seed it from the running prefix first and
-      # let the image supply only the wine runtime.
+      # Which is the part worth knowing before trusting this: on an image with
+      # no terminal a fresh volume changes **which build runs** to whatever
+      # MetaQuotes ships that day. 6204 is on record breaking the binding's IPC
+      # where 6140 was fine, so seed the volume from the running prefix before
+      # moving to it, and check `/opt/wineprefix/mt5-pin/PROVEN_BUILD` after.
       - mt5-wineprefix:/opt/wineprefix
     restart: unless-stopped
     deploy:
