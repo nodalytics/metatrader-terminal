@@ -70,7 +70,7 @@ jobs:
           python-version: '3.11'
 
       - name: Route contracts, against the bridge's own application
-        working-directory: mcp-server
+        working-directory: packages/mcp-server
         run: |
           python -m venv .venv-contract
           .venv-contract/bin/pip install --upgrade pip
@@ -78,7 +78,7 @@ jobs:
           .venv-contract/bin/python -m pytest tests/contract
 
       - name: Registration, annotations and descriptions
-        working-directory: mcp-server
+        working-directory: packages/mcp-server
         run: |
           python -m venv .venv-registry
           .venv-registry/bin/pip install --upgrade pip

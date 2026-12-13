@@ -7,7 +7,7 @@
 #
 # It cannot be. The bridge's FastAPI application pins `pydantic<2.0.0` and the
 # MCP SDK requires pydantic 2, so the two cannot be resolved into one
-# environment - `mcp-server/pytest.ini` and its `conftest.py` exist because of
+# environment - `packages/mcp-server/pytest.ini` and its `conftest.py` exist because of
 # that same conflict, and run one suite or the other depending on which
 # pydantic the interpreter has. A workspace resolves a single lockfile across
 # all its members, so adding the API would make `uv sync` unsatisfiable rather
@@ -20,4 +20,4 @@
 # `bridge.py` against it. One resolution means a wire-level dependency cannot
 # drift between them without the lock saying so.
 [tool.uv.workspace]
-members = ["nautilus-mt5", "mcp-server"]
+members = ["packages/nautilus-mt5", "packages/mcp-server"]
