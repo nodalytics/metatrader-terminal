@@ -81,10 +81,10 @@ services:
       # the default because a URL that 404s stops the terminal installing at
       # all, which is worse - but pin it before any deliberate reinstall.
       MT5_SETUP_URL: ${MT5_SETUP_URL:-}
-      # Restore the last terminal that stayed up past login for five minutes.
-      # The only pin that works, since MetaQuotes publishes no versioned
-      # installer: a known-good build is kept, not fetched. **Set to 0 before a
-      # deliberate reinstall with MT5_SETUP_URL**, or the restore reverts it.
+      # Keep a copy of the terminal that `/health` reported a build for, and
+      # put it back when the binary on disk is not that one. The only pin that
+      # works, since MetaQuotes publishes no versioned installer. **Set to 0
+      # before a deliberate reinstall**, or the restore reverts it.
       MT5_PIN_TERMINAL: ${MT5_PIN_TERMINAL:-1}
     env_file:
       - path: .env

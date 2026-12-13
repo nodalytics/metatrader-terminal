@@ -4,26 +4,30 @@ MT5_DIR="/opt/wineprefix/drive_c/Metatrader-5"
 MT5_EXE="$MT5_DIR/terminal64.exe"
 
 # The pin lives outside `C:\Metatrader-5`, because MetaTrader's own updater
-# rewrites that directory - the exact agent this defends against - and a pin it
-# can delete is no pin at all.
+# rewrites that directory - the exact agent this defends against.
 MT5_PIN_DIR="/opt/wineprefix/mt5-pin"
 MT5_PINNED="$MT5_PIN_DIR/terminal64.proven.exe"
 MT5_CANDIDATE="$MT5_PIN_DIR/terminal64.candidate.exe"
 MT5_BUILD_FILE="$MT5_PIN_DIR/PROVEN_BUILD"
+
+# 121,120,528 bytes measured on the lab 2026-12-13, and the same size runs in
+# production, so this floor is a third of a real terminal. It only has to tell
+# a binary from a stub.
 MT5_MIN_BYTES=${MT5_MIN_BYTES:-52428800}
-# The API writes this once `mt5.initialize()` has returned. Uptime cannot stand
-# in for it: 6204 broke the binding while the GUI ran for hours.
-IPC_MARKER=${MT5_IPC_MARKER:-/tmp/ipc_proven}
-MT5_RESTORES=0
-MT5_RESTORE_CAP=3
 MT5_SNAPSHOT_OK=0
+MT5_PINNED_THIS_RUN=0
+MT5_IPC_DEAD_SINCE=0
 JUST_INSTALLED=0
 mkdir -p "$MT5_PIN_DIR" 2>/dev/null || true
+
+pinning_on() {
+    [ "${MT5_PIN_TERMINAL:-1}" = "1" ]
+}
 
 # **A name appearing is not an install finishing.** `terminal64.exe` is created
 # at zero bytes and filled as the installer extracts, so polling for the name
 # and then killing the prefix destroys the install mid-write. Wait for the size
-# to stop moving above a floor instead.
+# to stop moving above the floor instead.
 wait_for_install() {
     local want="$1" deadline="$2"
     local waited=0 size=0 last=-1 stable=0
@@ -43,27 +47,20 @@ wait_for_install() {
 }
 
 # `wineserver -w` never returns: WebView2 leaves `MicrosoftEdgeUpdate.exe`
-# resident and `-w` waits for every wine process. WebView2 offers no artifact
-# worth guessing at, so bound the wait and then take the prefix down; at
-# runtime the API is a wine process here, so bound it and never kill.
+# resident and `-w` waits for every wine process. So bound the wait, and only
+# take the prefix down at build time - at runtime the API lives here too.
 settle_wine() {
-    if [ "$BUILD_MODE" = "1" ]; then
-        timeout "${1:-120}" wineserver -w 2>/dev/null || true
-        wineserver -k 2>/dev/null || true
-    else
-        timeout 60 wineserver -w 2>/dev/null || true
-    fi
+    timeout "${1:-60}" wineserver -w 2>/dev/null || true
+    [ "$BUILD_MODE" = "1" ] && { wineserver -k 2>/dev/null || true; }
+    return 0
 }
 
-# Same size and mtime is taken as identical, because `cmp` on two 120MB files
-# runs on every pass of a loop that can spin every two seconds. `cp -p` below
-# keeps the mtime, so the steady state never reads either file.
+# Same size and nanosecond mtime is taken as identical: only the `cp -p` below
+# makes two files share an mtime, and `cmp` on two 120MB files would otherwise
+# run on every pass of a loop that ticks every five seconds.
 same_file() {
     local a="$1" b="$2" sa sb
     [ -f "$a" ] && [ -f "$b" ] || return 1
-    # Nanoseconds, because only the `cp -p` below makes two files share an
-    # mtime: an update writes its own, so a second-granularity match could
-    # call a same-sized replacement identical and skip the restore.
     sa=$(stat -c '%s %.9Y' "$a" 2>/dev/null) || return 1
     sb=$(stat -c '%s %.9Y' "$b" 2>/dev/null) || return 1
     [ "$sa" = "$sb" ] && return 0
@@ -71,11 +68,13 @@ same_file() {
     cmp -s "$a" "$b" 2>/dev/null
 }
 
-# Snapshot before the run and promote after it. A self-update replaces the
-# binary and *then* exits, so reading the file back once wine returns pins the
-# build that broke rather than the one that proved itself.
+# Snapshot before the run, promote during it. A self-update replaces the binary
+# and *then* exits, so the copy has to be taken before the launch - but what
+# proves it is the binding answering while it runs, not the exit.
 snapshot_candidate() {
     MT5_SNAPSHOT_OK=0
+    MT5_PINNED_THIS_RUN=0
+    pinning_on || return 0
     [ -s "$MT5_EXE" ] || return 0
     if same_file "$MT5_EXE" "$MT5_CANDIDATE"; then
         MT5_SNAPSHOT_OK=1
@@ -92,46 +91,85 @@ snapshot_candidate() {
     echo "could not snapshot the terminal before launch - nothing will be pinned" >&2
 }
 
+# `/health` reports `build` straight out of `terminal_info()` and takes no API
+# key, so the launcher can prove the binding itself rather than trust uptime.
+# Returns 1 when the API does not answer - that is an API fault, not a
+# terminal one - prints the build when it does, and nothing when it is null.
+ipc_probe() {
+    local body
+    body=$(wget -qO- --timeout=5 --tries=1 \
+        "http://127.0.0.1:${MT5_API_PORT:-8000}/health" 2>/dev/null) || return 1
+    [ -n "$body" ] || return 1
+    printf '%s' "$body" |
+        sed -n 's/.*"build"[[:space:]]*:[[:space:]]*\([0-9][0-9]*\).*/\1/p' | head -1
+}
+
 # Written through a temporary name, because a copy interrupted half-way is a
 # pin that overwrites a working terminal on every launch afterwards.
-promote_candidate() {
-    [ "$MT5_SNAPSHOT_OK" = "1" ] || return 0
-    [ -s "$MT5_CANDIDATE" ] || return 0
-    # Before the equality check: this is the steady state after a restore, and
-    # a counter that only resets further down never resets at all.
-    MT5_RESTORES=0
-    same_file "$MT5_CANDIDATE" "$MT5_PINNED" && return 0
+record_pin() {
+    local build="$1"
     cp -pf "$MT5_CANDIDATE" "$MT5_PINNED.tmp" 2>/dev/null &&
         mv -f "$MT5_PINNED.tmp" "$MT5_PINNED" 2>/dev/null || {
             rm -f "$MT5_PINNED.tmp" 2>/dev/null || true
             echo "could not pin the terminal that ran" >&2
             return 1
         }
+    write_build_record "$build"
+    echo "pinned the terminal that answered on build ${build:-unknown}"
+}
+
+write_build_record() {
+    local build="$1"
     {
         echo "size=$(stat -c '%s' "$MT5_PINNED" 2>/dev/null)"
         echo "sha256=$(sha256sum "$MT5_PINNED" 2>/dev/null | cut -d' ' -f1)"
         echo "proven_at=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
-        cat "$IPC_MARKER" 2>/dev/null || true
+        # `true` closes the group: a false test as its last command would make
+        # the whole redirection report failure on a record that was written.
+        [ -n "$build" ] && echo "build=$build"
+        true
     } > "$MT5_BUILD_FILE.tmp" 2>/dev/null &&
         mv -f "$MT5_BUILD_FILE.tmp" "$MT5_BUILD_FILE" 2>/dev/null ||
         echo "pinned the terminal but could not record which build it is" >&2
-    echo "pinned the terminal that ran: $(tr '\n' ' ' < "$MT5_BUILD_FILE" 2>/dev/null)"
 }
 
-# A pin is only trustworthy if it still matches the sha256 recorded with it.
+# **Promoted while it runs, not when it exits.** A container that stays healthy
+# for a month would otherwise never pin at all, and its first exit is the
+# self-update that broke it - which is how the five days were lost.
+pin_if_proven() {
+    local build="$1"
+    pinning_on || return 0
+    [ "$MT5_PINNED_THIS_RUN" = "1" ] && return 0
+    [ "$MT5_SNAPSHOT_OK" = "1" ] || return 0
+    [ -s "$MT5_CANDIDATE" ] || return 0
+    if same_file "$MT5_CANDIDATE" "$MT5_PINNED"; then
+        MT5_PINNED_THIS_RUN=1
+        return 0
+    fi
+    record_pin "$build" && MT5_PINNED_THIS_RUN=1
+}
+
+# A pin is trustworthy when it matches the sha256 recorded with it. A record
+# that went missing is repaired rather than treated as corruption: refusing
+# there would disable restoring for good over one interrupted write.
 pin_is_sound() {
     local recorded
-    [ -s "$MT5_PINNED" ] && [ -f "$MT5_BUILD_FILE" ] || return 1
+    [ -s "$MT5_PINNED" ] || return 1
     recorded=$(sed -n 's/^sha256=//p' "$MT5_BUILD_FILE" 2>/dev/null)
+    if [ -z "$recorded" ]; then
+        echo "the pin has no recorded sha256 - re-deriving it from the pin" >&2
+        write_build_record ""
+        recorded=$(sed -n 's/^sha256=//p' "$MT5_BUILD_FILE" 2>/dev/null)
+    fi
     [ -n "$recorded" ] || return 1
     [ "$recorded" = "$(sha256sum "$MT5_PINNED" 2>/dev/null | cut -d' ' -f1)" ]
 }
 
-# Capped, because restoring one file out of an update leaves an old terminal
-# beside new libraries: if that keeps failing, say so and run what is there
-# rather than copying 120MB in a loop forever.
+# No attempt counter: once this has run, the binary on disk *is* the pin, so
+# `same_file` makes every later pass a no-op. Churn would need MetaTrader to
+# replace it again, which means a terminal ran - the case this is for.
 restore_proven_terminal() {
-    [ "${MT5_PIN_TERMINAL:-1}" = "1" ] || return 0
+    pinning_on || return 0
     [ "$JUST_INSTALLED" = "1" ] && return 0
     [ -s "$MT5_PINNED" ] || return 0
     same_file "$MT5_EXE" "$MT5_PINNED" && return 0
@@ -139,17 +177,36 @@ restore_proven_terminal() {
         echo "the pinned terminal does not match its recorded sha256 - not restoring" >&2
         return 0
     fi
-    if [ "$MT5_RESTORES" -ge "$MT5_RESTORE_CAP" ]; then
-        echo "restored the pin $MT5_RESTORES times and it keeps being replaced - launching what is on disk" >&2
-        return 0
-    fi
-    MT5_RESTORES=$((MT5_RESTORES + 1))
-    echo "terminal64.exe is not the build that last ran - restoring the pin ($MT5_RESTORES/$MT5_RESTORE_CAP)" >&2
+    echo "terminal64.exe is not the build that last answered - restoring the pin" >&2
     cp -pf "$MT5_PINNED" "$MT5_EXE.tmp" 2>/dev/null &&
         mv -f "$MT5_EXE.tmp" "$MT5_EXE" 2>/dev/null || {
             rm -f "$MT5_EXE.tmp" 2>/dev/null || true
             echo "could not restore the pin - launching what is there" >&2
         }
+}
+
+# **A live terminal that answers nothing is the outage, not the cure.** Fixing
+# `pgrep` means the loop now sees such a terminal and sleeps against it for
+# ever, so give the binding a grace period and then take the terminal down.
+# Only when the API answered: an unreachable API is not the terminal's fault.
+watch_running_terminal() {
+    local build now
+    if ! build=$(ipc_probe); then
+        return 0
+    fi
+    if [ -n "$build" ]; then
+        MT5_IPC_DEAD_SINCE=0
+        pin_if_proven "$build"
+        return 0
+    fi
+    [ -f "$LOGIN_MARKER" ] || return 0
+    now=$(date +%s)
+    [ "$MT5_IPC_DEAD_SINCE" = "0" ] && MT5_IPC_DEAD_SINCE="$now"
+    if [ $(( now - MT5_IPC_DEAD_SINCE )) -ge "${MT5_IPC_GRACE:-420}" ]; then
+        echo "the terminal is up but the binding has not answered for ${MT5_IPC_GRACE:-420}s - restarting it" >&2
+        pkill -f 'terminal64.exe' 2>/dev/null || true
+        MT5_IPC_DEAD_SINCE=0
+    fi
 }
 
 # Only install if not already present
@@ -246,9 +303,10 @@ if [ "$(stat -c '%s' "$MT5_EXE" 2>/dev/null || echo 0)" -lt "$MT5_MIN_BYTES" ]; 
     INSTALLED_BYTES=$(stat -c '%s' "$MT5_EXE" 2>/dev/null || echo 0)
     if [ "$INSTALLED_BYTES" -lt "$MT5_MIN_BYTES" ]; then
         echo "the installer produced no usable terminal ($INSTALLED_BYTES bytes)" >&2
-        # supervisord restarts this script, so back off: a tight loop would
-        # re-download the installer every few seconds.
-        sleep "${MT5_INSTALL_BACKOFF:-30}"
+        # At runtime supervisord restarts this script, so back off: each cycle
+        # re-downloads ~100MB of installer. A build has no restarter, and the
+        # sleep would only delay a failure CI is waiting on.
+        [ "$BUILD_MODE" = "1" ] || sleep "${MT5_INSTALL_BACKOFF:-120}"
         exit 1
     fi
     JUST_INSTALLED=1
@@ -300,7 +358,10 @@ terminal_running() {
 while true; do
     if terminal_running; then
         # Do not launch a second one. Wait for the one that exists to go away,
-        # which is the only event that should cause a launch.
+        # which is the only event that should cause a launch - and while
+        # waiting, pin it once the binding answers, or take it down if it
+        # never does.
+        watch_running_terminal
         sleep 5
         continue
     fi
@@ -325,12 +386,9 @@ while true; do
         echo "could not assert AutoTrading in common.ini - launching anyway"
 
     # Restore then snapshot, in that order, so the candidate is whatever is
-    # actually about to run.
+    # actually about to run. Promotion happens above, while it runs.
     restore_proven_terminal
     snapshot_candidate
-    # Cleared per launch, not per container: a marker that outlives the run it
-    # describes is exactly as stale as the login one.
-    rm -f "$IPC_MARKER" 2>/dev/null || true
 
     echo "Launching MetaTrader 5..."
     LAUNCHED_AT=$(date +%s)
@@ -338,13 +396,6 @@ while true; do
     EXIT_CODE=$?
     RAN_FOR=$(( $(date +%s) - LAUNCHED_AT ))
 
-    # **Proved by answering, not by staying up.** The binding returning is the
-    # property 6204 broke while the GUI ran for hours, so promotion needs the
-    # API's marker too. What gets pinned is the pre-launch snapshot, never the
-    # file on disk now - an update rewrites that before exiting.
-    if [ -f "$LOGIN_MARKER" ] && [ -s "$IPC_MARKER" ] && [ "$RAN_FOR" -ge 300 ]; then
-        promote_candidate
-    fi
     JUST_INSTALLED=0
 
     # A launch that returns in under a few seconds did not run a terminal - it

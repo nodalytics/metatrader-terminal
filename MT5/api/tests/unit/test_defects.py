@@ -408,17 +408,41 @@ def test_the_pin_promotes_the_snapshot_not_the_file_left_behind():
 
 def test_promotion_needs_proof_the_binding_answered():
     """Uptime does not prove the IPC works: build 6204 broke the binding while
-    the GUI ran for hours. Promotion gates on a marker the API writes after
-    `mt5.initialize()` returns, cleared before each launch."""
+    the GUI ran for hours. The launcher reads `/health`, which reports `build`
+    out of `terminal_info()`, and pins only on a number."""
     from pathlib import Path
 
-    root = Path(__file__).resolve().parents[3]
-    launcher = (root / "assets" / "run-mt5.sh").read_text()
-    gate = [ln for ln in launcher.splitlines() if "RAN_FOR" in ln and "-ge 300" in ln]
-    assert gate and "$IPC_MARKER" in gate[0], "promotion must require the IPC marker"
-    assert 'rm -f "$IPC_MARKER"' in launcher, "the marker must be per-launch, not per-container"
-    connector = (root / "api" / "app" / "services" / "connector.py").read_text()
-    assert "IPC_MARKER" in connector and "_record_proven_ipc" in connector
+    launcher = (Path(__file__).resolve().parents[3] / "assets" / "run-mt5.sh").read_text()
+    assert "ipc_probe()" in launcher and "/health" in launcher
+    probe = launcher.split("ipc_probe() {")[1].split("\n}")[0]
+    assert '"build"' in probe, "the proof is the build number, not a 200"
+    assert "pin_if_proven" in launcher
+
+
+def test_the_pin_does_not_wait_for_the_terminal_to_exit():
+    """Promotion used to need a terminal that had exited after 300s, so a
+    container healthy for a month never pinned at all - and its first exit is
+    the self-update that broke it. It promotes while the terminal runs."""
+    from pathlib import Path
+
+    launcher = (Path(__file__).resolve().parents[3] / "assets" / "run-mt5.sh").read_text()
+    running = launcher.split("if terminal_running; then")[1].split("fi")[0]
+    assert "watch_running_terminal" in running, "pin while it is up, not on exit"
+    after_exit = launcher.split("RAN_FOR=$(( $(date +%s) - LAUNCHED_AT ))")[1]
+    assert "pin_if_proven" not in after_exit.split("while true")[0]
+
+
+def test_a_live_terminal_that_answers_nothing_is_restarted():
+    """Making `pgrep` work means the loop can now see a wedged-but-alive
+    terminal and sleep against it for ever - the outage's own shape. It is
+    given a grace period and then taken down, but only if the API answered."""
+    from pathlib import Path
+
+    launcher = (Path(__file__).resolve().parents[3] / "assets" / "run-mt5.sh").read_text()
+    watch = launcher.split("watch_running_terminal() {")[1].split("\n}")[0]
+    assert "MT5_IPC_GRACE" in watch and "pkill" in watch
+    # An unreachable API is not the terminal's fault.
+    assert "if ! build=$(ipc_probe); then" in watch and "return 0" in watch
 
 
 def test_an_install_that_produced_no_terminal_fails():

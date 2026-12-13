@@ -662,9 +662,10 @@ September 2026 and five in December. There is also no versioned installer to
 pin to: MetaQuotes serves only *latest*.
 
 What works instead is keeping a copy. `MT5_PIN_TERMINAL=1` (the default)
-snapshots the binary before each launch and promotes that snapshot once it has
-stayed up past login for five minutes, restoring it whenever the file on disk
-is not the build that last ran. Set `MT5_PIN_TERMINAL=0` before a deliberate
+snapshots the binary before each launch and keeps that snapshot once `/health`
+reports a `build` for it - which is the proof that matters, because the build
+that cost five days ran a GUI for hours while answering nothing. It restores
+the copy whenever the file on disk is not the one that answered. Set `MT5_PIN_TERMINAL=0` before a deliberate
 reinstall, or the restore will revert it. `PROVEN_BUILD` in `/opt/wineprefix/mt5-pin`
 records
 the pinned size and sha256 in a plain file, readable without the IPC - which
