@@ -113,6 +113,38 @@ terminal_running() {
     pgrep -f 'terminal64.exe' >/dev/null 2>&1
 }
 
+MT5_EXE="/opt/wineprefix/drive_c/Metatrader-5/terminal64.exe"
+MT5_PINNED="/opt/wineprefix/drive_c/Metatrader-5/terminal64.proven.exe"
+MT5_BUILD_FILE="/opt/wineprefix/drive_c/Metatrader-5/PROVEN_BUILD"
+
+# **Keep a copy of a terminal that demonstrably ran.** Pinning the installer
+# cannot do this: MetaQuotes publishes only `latest`, so there is no versioned
+# URL to ask for, and on 2026-12-13 no known-good binary existed anywhere on
+# the host to revert to - which is why a self-update had no remedy at all.
+pin_proven_terminal() {
+    [ -f "$MT5_EXE" ] || return 0
+    cmp -s "$MT5_EXE" "$MT5_PINNED" 2>/dev/null && return 0
+    cp -f "$MT5_EXE" "$MT5_PINNED" 2>/dev/null || return 0
+    {
+        echo "proven_at=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+        echo "size=$(stat -c '%s' "$MT5_EXE" 2>/dev/null)"
+        echo "sha256=$(sha256sum "$MT5_EXE" 2>/dev/null | cut -d' ' -f1)"
+    } > "$MT5_BUILD_FILE" 2>/dev/null || true
+    echo "pinned the terminal that ran: $(cat "$MT5_BUILD_FILE" 2>/dev/null | tr '\n' ' ')"
+}
+
+# **Readable without the IPC, which is the whole point.** `/health` reports the
+# build from `terminal_info()`, so the build is unknowable exactly when a bad
+# one has taken the binding away - the state this closes.
+restore_proven_terminal() {
+    [ "${MT5_PIN_TERMINAL:-1}" = "1" ] || return 0
+    [ -f "$MT5_PINNED" ] || return 0
+    cmp -s "$MT5_EXE" "$MT5_PINNED" 2>/dev/null && return 0
+    echo "terminal64.exe is not the build that last ran - restoring the pinned one" >&2
+    cp -f "$MT5_PINNED" "$MT5_EXE" 2>/dev/null || \
+        echo "could not restore the pinned terminal - launching what is there" >&2
+}
+
 while true; do
     if terminal_running; then
         # Do not launch a second one. Wait for the one that exists to go away,
@@ -140,9 +172,22 @@ while true; do
         /opt/wineprefix/drive_c/Metatrader-5/Config/common.ini || \
         echo "could not assert AutoTrading in common.ini - launching anyway"
 
+    # Before the launch, so a terminal that replaced itself since the last run
+    # is put back rather than discovered broken on the next restart loop.
+    restore_proven_terminal
+
     echo "Launching MetaTrader 5..."
+    LAUNCHED_AT=$(date +%s)
     wine /opt/wineprefix/drive_c/Metatrader-5/terminal64.exe /portable
     EXIT_CODE=$?
+    RAN_FOR=$(( $(date +%s) - LAUNCHED_AT ))
+
+    # **Proved by running, not by being installed.** A build is pinned only
+    # after it has stayed up past login for five minutes, so the copy kept to
+    # revert to can never be the binary that would not start.
+    if [ -f "$LOGIN_MARKER" ] && [ "$RAN_FOR" -ge 300 ]; then
+        pin_proven_terminal
+    fi
 
     # A launch that returns in under a few seconds did not run a terminal - it
     # found one. Said out loud, because a silent fast loop is what made the
