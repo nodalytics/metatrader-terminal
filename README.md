@@ -546,6 +546,7 @@ All heavy work (pip, MT5 install, Wine upgrade) happens at **build time**. At ru
 
 For production setups, please refer to the detailed guides in the `docs/` folder:
 
+-   [Architecture](docs/architecture.md): What runs where, how a request reaches the terminal, and why Wine is in the picture at all.
 -   [Server Setup Guide](docs/server-setup.md): Preparing your Linux/EC2 instance and Nginx.
 -   [CI/CD Pipeline Setup](docs/github-actions-setup.md): Connecting GitHub Actions for automated deployments.
 
