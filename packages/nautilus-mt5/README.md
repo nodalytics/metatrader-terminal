@@ -4,7 +4,7 @@ A [NautilusTrader](https://nautilustrader.io) adapter for MetaTrader 5, talking
 to this repository's HTTP bridge rather than to the terminal directly.
 
 ```bash
-pip install -e nautilus-mt5
+pip install -e packages/nautilus-mt5
 ```
 
 ## Why over the bridge
@@ -165,8 +165,8 @@ Precision comes from the terminal's `digits` and `volume_step` in
 desk runs, by `sync.py`:
 
 ```bash
-python nautilus-mt5/sync.py ../till_infinity          # regenerate
-python nautilus-mt5/sync.py ../till_infinity --check   # is it stale?
+python packages/nautilus-mt5/sync.py ../till_infinity          # regenerate
+python packages/nautilus-mt5/sync.py ../till_infinity --check   # is it stale?
 ```
 
 Every module carries a header naming the source path and commit, so a stale

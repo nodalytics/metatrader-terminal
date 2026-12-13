@@ -49,8 +49,9 @@ Two things that are easy to get wrong and hard to see afterwards:
 ```text
 ├── .github/workflows/  # CI/CD pipelines (Build/Test, Deploy, Packages)
 ├── MT5/                # Dockerized MT5 Terminal & FastAPI code
-├── nautilus-mt5/       # NautilusTrader adapter    (installable package)
-├── mcp-server/         # MCP server over the API   (installable package)
+├── packages/
+│   ├── nautilus-mt5/   # NautilusTrader adapter    (installable package)
+│   └── mcp-server/     # MCP server over the API   (installable package)
 ├── docs/               # In-depth setup and CI/CD documentation
 ├── nginx/              # Nginx site configurations and snippets
 ├── Server/             # Legacy/Development server logic
@@ -71,14 +72,14 @@ cannot drift between them without the lock saying so.
 uv sync                              # resolve both, into ./.venv
 uv build --package nautilus-mt5      # wheel + sdist into ./dist
 uv build --package mt5-mcp-server
-pip install ./nautilus-mt5           # or install one directly
+pip install ./packages/nautilus-mt5  # or install one directly
 ```
 
 Depending on one from another repository, without publishing anything:
 
 ```toml
 dependencies = [
-  "nautilus-mt5 @ git+https://github.com/nodalytics/metatrader-terminal@main#subdirectory=nautilus-mt5",
+  "nautilus-mt5 @ git+https://github.com/nodalytics/metatrader-terminal@main#subdirectory=packages/nautilus-mt5",
 ]
 ```
 
@@ -90,7 +91,7 @@ wheel that works.
 
 **`MT5/api` is not a member and cannot be.** It pins `pydantic<2.0.0` where the
 MCP SDK requires pydantic 2, so the two cannot be resolved into one
-environment - `mcp-server/pytest.ini` exists because of that same conflict. It
+environment - `packages/mcp-server/pytest.ini` exists because of that same conflict. It
 is a deployed service, built by `Dockerfile`, not a library anybody imports.
 
 ## 🚀 Getting Started
