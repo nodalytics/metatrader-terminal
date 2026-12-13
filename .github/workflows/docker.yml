@@ -148,28 +148,29 @@ jobs:
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
-      # **The image size, reported where a change to it is visible.**
-      # On 2026-11-05 it was measured at 9.41GB, of which 2.96GB is a Wine
-      # install layered over the base's own and 1.84GB is the base's copy that
-      # the first one supersedes. A 9GB pull is also what made the deploy's
-      # 300s health window expire, so this is an operational number and not
-      # housekeeping - and nothing reported it until something went wrong.
+      # **Two different numbers, so both are labelled.** This is what the daemon
+      # stores and a pull transfers; the step below sums the files on disk, and on
+      # this image the two differ by about 3GB. A 9GB pull is what made the deploy's
+      # 300s health window expire, so the stored figure is the operational one - but
+      # only the file sum says what is actually worth deleting.
       - name: Report the image size
         run: |
           size=$(docker image inspect mt5-terminal:ci --format '{{.Size}}')
-          printf 'image: %s bytes (%.2f GB)\n' "$size" "$(echo "$size" | awk '{print $1/1e9}')"
-          echo "### Image size: $(echo "$size" | awk '{printf "%.2f GB", $1/1e9}')" >> "$GITHUB_STEP_SUMMARY"
+          printf 'image as stored: %s bytes (%.2f GB)\n' "$size" "$(echo "$size" | awk '{print $1/1e9}')"
+          echo "### Image as stored: $(echo "$size" | awk '{printf "%.2f GB", $1/1e9}')" >> "$GITHUB_STEP_SUMMARY"
 
-      # **Itemised, because one number cannot be acted on.** The Dockerfile's
-      # 9.41GB note predates the flatten: the first build to succeed since
-      # measures 1.73GB, so the duplicated Wine is already gone. This says
-      # where the rest sits. The pgrep line checks the flatten kept procps,
-      # which `terminal_running` needs and an earlier image shipped without.
+      # **Itemised, because one number cannot be acted on.** The Dockerfile's 9.41GB
+      # note predates the flatten and no build had succeeded since to recheck it.
+      # This prints where the bytes sit, which is the only form the question can be
+      # answered in. The pgrep line checks the flatten kept procps, which
+      # `terminal_running` needs and an earlier image shipped without.
       - name: Report where the bytes are
         run: |
           echo '### Where the bytes are' >> "$GITHUB_STEP_SUMMARY"
           echo '```' >> "$GITHUB_STEP_SUMMARY"
           docker run --rm --entrypoint /bin/sh mt5-terminal:ci -c '
+            echo "-- on disk, in total --"
+            du -xsh / 2>/dev/null
             echo "-- top directories --"
             du -xsh /* 2>/dev/null | sort -rh | head -12
             echo "-- wine trees --"
