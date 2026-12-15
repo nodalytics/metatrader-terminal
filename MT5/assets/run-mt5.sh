@@ -337,11 +337,14 @@ if [ "$BUILD_MODE" = "1" ]; then
     exit 0
 fi
 
-# Keep MT5 alive — restart it whenever it exits so the VNC auto-login
-# script has time to type credentials into the GUI. On Wine 10.0, MT5
-# exits immediately if no server is configured; the auto-login process
-# needs the terminal open to enter login details via VNC.
+# Keep MT5 alive - restart it whenever it exits.
 LOGIN_MARKER="/tmp/login_complete"
+
+# Not at the top: the image build runs this script from /tmp on its own.
+. "${ASSETS_DIR:-/root}/login_ini.sh"
+remove_login_ini
+trap remove_login_ini EXIT
+trap 'exit 143' TERM INT
 
 # Build 6410 refuses to start while AeDebug names a debugger. The Dockerfile
 # deletes it at build time, but deploy mounts a volume over /opt/wineprefix, so
@@ -417,9 +420,21 @@ while true; do
     restore_proven_terminal
     snapshot_candidate
 
-    echo "Launching MetaTrader 5..."
+    # Without credentials in the env the terminal starts logged out, as
+    # before; the wrapper then never confirms a connection.
+    LOGIN_ARGS=()
+    if write_login_ini; then
+        LOGIN_ARGS=("/config:$MT5_LOGIN_INI_WIN")
+        echo "Launching MetaTrader 5 with a startup login config..."
+    else
+        echo "Launching MetaTrader 5 without a login config (MT5_LOGIN/MT5_PASSWORD/MT5_SERVER unusable)..."
+    fi
+    LOGINS_BEFORE=$(login_lines)
     LAUNCHED_AT=$(date +%s)
-    wine "$MT5_EXE" /portable
+    wine "$MT5_EXE" /portable "${LOGIN_ARGS[@]}" &
+    WINE_PID=$!
+    expire_login_ini "$WINE_PID" "$LOGINS_BEFORE"
+    wait "$WINE_PID"
     EXIT_CODE=$?
     RAN_FOR=$(( $(date +%s) - LAUNCHED_AT ))
 

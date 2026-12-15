@@ -91,7 +91,7 @@ in the picture at all, see **[Architecture](docs/architecture.md)**.
     - **FastAPI Docs**: `http://localhost:8000/docs`
 
 > [!TIP]
-> **Auto-Login**: When `MT5_LOGIN`, `MT5_PASSWORD`, and `MT5_SERVER` are set, the terminal automatically logs in to your MT5 account on startup via VNC automation. The FastAPI server starts after login is verified. You can watch the process live at the VNC URL above.
+> **Auto-Login**: When `MT5_LOGIN`, `MT5_PASSWORD`, and `MT5_SERVER` are set, the terminal logs in on startup from a config file written from those variables (mode 600, deleted once the terminal has logged in or after 90 s). The FastAPI server starts only after the terminal reports a broker connection over IPC and AutoTrading is confirmed.
 
 > [!NOTE]
 > **Startup Time**: The full startup (VNC + MT5 launch + auto-login + API) takes approximately **2 minutes**. Most of this time is the MT5 terminal connecting to your broker's server. The API will not be available until login is verified.

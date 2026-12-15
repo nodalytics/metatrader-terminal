@@ -218,7 +218,7 @@ jobs:
             -p 18812:18812 \
             -p 5900:5900 \
             -e MT5_LOGIN=123456 \
-            -e MT5_PASSWORD=test \
+            -e MT5_PASSWORD=ci-not-a-secret-7f3a \
             -e MT5_SERVER=MetaQuotes-Demo \
             mt5-terminal:ci
 
@@ -256,6 +256,35 @@ jobs:
             docker logs --tail 200 mt5-terminal-test
             exit 1
           fi
+
+      # **The login config holds the password.** No broker account here, so
+      # this cannot show the login; it shows the file is 600, CRLF, gone
+      # within MT5_LOGIN_INI_TTL (90s) with no login line, and that the
+      # password never reached `docker logs`. Never prints the file.
+      - name: Login config is private, CRLF, and removed
+        timeout-minutes: 5
+        run: |
+          ini=/opt/wineprefix/drive_c/login.ini
+          seen=$(docker exec mt5-terminal-test sh -c "[ -f $ini ] && stat -c '%a %U' $ini && wc -l < $ini && tr -cd '\r' < $ini | wc -c" || true)
+          if [ -n "$seen" ]; then
+            echo "while present: $(echo $seen)"
+            [ "$(echo $seen)" = "600 root 5 5" ] || { echo "❌ want mode 600, root, 5 CRLF lines"; exit 1; }
+          else
+            echo "already removed when first checked"
+          fi
+          for _ in $(seq 1 30); do
+            docker exec mt5-terminal-test test -e $ini || break
+            sleep 5
+          done
+          if docker exec mt5-terminal-test test -e $ini; then
+            echo "❌ the login config outlived its bound"; exit 1
+          fi
+          echo "✅ login config removed"
+          if docker logs mt5-terminal-test 2>&1 | grep -q 'ci-not-a-secret-7f3a'; then
+            echo "❌ the password reached docker logs"; exit 1
+          fi
+          echo "✅ the password is not in docker logs"
+          docker logs mt5-terminal-test 2>&1 | grep -E "Launching MetaTrader 5|broker connection" || true
 
       - name: Cleanup container
         if: always()
