@@ -151,7 +151,7 @@ def press() -> None:
     """Send Ctrl+E into the VNC session the terminal is drawing on."""
     from vncdotool import api
 
-    # The same two variables `auto_login.py` and `toggle_algo.py` read, with
+    # The same two variables `toggle_algo.py` reads, with
     # the same defaults. A bare host means port 5900 to vncdotool; spelling it
     # `localhost::5901` connects to nothing and fails with a refusal that names
     # the wrong problem.

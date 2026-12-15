@@ -35,7 +35,8 @@ async def lifespan(app: FastAPI):
     
     # Secure API Key Generation
     if settings.env.API_KEY_SEED:
-        logger.info(f"API Key successfully generated from seed. Use this for Authentication: {settings.api_key}")
+        # Never the key itself: `docker logs` is readable by anyone on the host.
+        logger.info("API key derived from API_KEY_SEED; authentication is on.")
     else:
         logger.warning("No API_KEY_SEED found! Authentication will be disabled.")
 

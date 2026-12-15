@@ -1,10 +1,7 @@
 """Turn AutoTrading on, on a terminal that is already running.
 
-`auto_login.py` does this once at start-up, as part of typing credentials into
-a fresh GUI. This is the same thing for a terminal that is **already up** - the
-case the start-up path cannot reach, and the one that cost nine hours on
-2026-09-12 when the launcher's restart loop meant the start-up Ctrl+E never
-landed on a window that lived long enough to act on it.
+`auto_login_wrapper.sh` runs this at boot once the terminal reports a broker
+connection, and it works by hand on a terminal that is already up.
 
     wine python /root/toggle_algo.py
 
@@ -54,8 +51,7 @@ def press() -> None:
     """Ctrl+E into the VNC session, which is the only way to reach the toggle."""
     from vncdotool import api
 
-    # The same two variables `auto_login.py` reads, and the same defaults. A
-    # bare host means port 5900 to vncdotool; spelling it `localhost::5901`
+    # A bare host means port 5900 to vncdotool; spelling it `localhost::5901`
     # here - which an earlier version of this file did - connects to nothing
     # and fails with a refusal that names the wrong problem.
     client = api.connect(

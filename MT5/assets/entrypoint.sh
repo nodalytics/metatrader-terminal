@@ -3,7 +3,9 @@
 # 0. Clean up stale state from previous runs (e.g. docker restart)
 #    - login marker: forces auto-login to re-run and dismiss LiveUpdate popup
 #    - X11 lock/socket: prevents VNC from failing with "display already in use"
+#    - login config: holds the password, and the prefix is a persistent volume
 rm -f /tmp/login_complete /tmp/.X0-lock
+rm -f "${WINEPREFIX:-/opt/wineprefix}/drive_c/login.ini" "${WINEPREFIX:-/opt/wineprefix}/drive_c/login.ini.tmp"
 rm -f /tmp/.X11-unix/X0 2>/dev/null
 
 # Settle the MT5 config before the terminal starts.

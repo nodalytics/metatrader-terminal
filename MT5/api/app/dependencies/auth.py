@@ -26,7 +26,8 @@ async def verify_api_key(
     # Check if a seed is set globally
     if generated_key:
         if not api_key or api_key != generated_key:
-            logger.warning(f"Unauthorized API access attempt with key: {api_key}")
+            # Not the key: a near-miss of the real one is most of it.
+            logger.warning("Unauthorized API access attempt (%s key)", "wrong" if api_key else "no")
             raise HTTPException(
                 status_code=status.HTTP_401_UNAUTHORIZED,
                 detail="Invalid or missing API Key",

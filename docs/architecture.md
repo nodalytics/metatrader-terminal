@@ -43,7 +43,7 @@ graph TB
             end
 
             mt5sh["mt5<br/>run-mt5.sh<br/>install + launch loop + pin"]
-            al["auto-login<br/>auto_login.py<br/>types credentials over VNC"]
+            al["auto-login<br/>auto_login_wrapper.sh<br/>confirms login over IPC"]
         end
 
         vol[("mt5-wineprefix<br/>named volume")]
@@ -54,8 +54,8 @@ graph TB
     sup --> ng & x11 & nv & ob & mt5sh & al & api
     ng -->|proxy| nv
     nv -->|vnc| x11
-    mt5sh -->|launches| term
-    al -->|keystrokes via :0| term
+    mt5sh -->|launches with /config: login ini| term
+    al -->|IPC: connected, trade_allowed| term
     api <-->|named pipe, in-process| term
     term <-->|MT5 protocol| broker
     wine --- vol
@@ -241,20 +241,20 @@ Two things about this are worth knowing before changing it:
 
 ```
 entrypoint.sh
-  ├─ Clean stale state (X11 locks, login marker, algo trading config)
+  ├─ Clean stale state (X11 locks, login marker, login ini, algo trading config)
   ├─ vnc-auth.sh (set VNC password)
   └─ supervisord
        ├─ Priority 0: VNC server + noVNC web proxy
        ├─ Priority 1: Nginx, Openbox (window manager)
-       ├─ Priority 2: MT5 terminal (wine terminal64.exe)
-       ├─ Priority 3: Auto-login (VNC login → enable algo trading → dismiss LiveUpdate)
+       ├─ Priority 2: MT5 terminal (wine terminal64.exe /portable /config:C:\login.ini)
+       ├─ Priority 3: Auto-login (IPC: connected → trade_allowed, Ctrl+E only if off → marker)
        └─ Priority 4: FastAPI server (connects to MT5 via IPC pipe)
 ```
 
 All heavy work (pip, MT5 install, Wine upgrade) happens at **build time**. At runtime, it's just starting processes — no installs, no upgrades.
 
 > [!NOTE]
-> **LiveUpdate**: MT5 may download component updates on startup (~60s after launch). The auto-login script waits for and dismisses the LiveUpdate popup before signaling the API server to connect. This prevents the modal popup from blocking the IPC pipe.
+> **Login**: `run-mt5.sh` writes `C:\login.ini` (`[Common]` `Login`, `Password`, `Server`, `NewsEnable=0`; CRLF; mode 600) from `MT5_LOGIN`/`MT5_PASSWORD`/`MT5_SERVER` before each launch and deletes it once the journal shows a login, or after `MT5_LOGIN_INI_TTL` (90 s). The VNC typing path is gone: under Wine 12.0-rc2 the Login dialog renders black. It also used to dismiss the LiveUpdate popup; the config launch measured on 2026-12-15 reached `connected` without that.
 
 ## Failure modes, and how each one reads
 
