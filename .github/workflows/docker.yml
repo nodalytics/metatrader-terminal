@@ -192,8 +192,15 @@ jobs:
       # proves they installed and that the binding imports under this Wine.
       - name: Windows Python imports the binding
         run: |
-          docker run --rm --entrypoint /bin/sh mt5-terminal:ci -c \
-            'wine python -c "import sys, MetaTrader5, numpy, pandas; print(sys.version.split()[0], MetaTrader5.__version__, numpy.__version__, pandas.__version__)"'
+          uname -r; docker version --format '{{.Server.Version}}'
+          probe='wine python -c "import sys, MetaTrader5, numpy, pandas; print(sys.version.split()[0], MetaTrader5.__version__, numpy.__version__, pandas.__version__)"'
+          echo "-- default seccomp --"
+          docker run --rm --entrypoint /bin/sh mt5-terminal:ci -c "$probe" || echo "default: rc=$?"
+          echo "-- seccomp unconfined --"
+          docker run --rm --security-opt seccomp=unconfined --entrypoint /bin/sh mt5-terminal:ci -c "$probe" || echo "unconfined: rc=$?"
+          echo "-- strace of the default --"
+          docker run --rm --entrypoint /bin/sh mt5-terminal:ci -c 'WINEDEBUG=+server wine cmd /c ver 2>&1 | tail -5' || true
+          exit 1
 
       # Step 2: Smoke test
       - name: Smoke test — container starts
