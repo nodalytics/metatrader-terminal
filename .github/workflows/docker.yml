@@ -174,15 +174,26 @@ jobs:
             echo "-- top directories --"
             du -xsh /* 2>/dev/null | sort -rh | head -12
             echo "-- wine trees --"
-            for d in /opt/wine-stable /opt/wine-devel /usr/lib/wine                      /opt/wine-stable/lib/wine/i386-unix                      /opt/wine-stable/lib/wine/i386-windows                      /opt/wine-stable/lib/wine/x86_64-unix                      /opt/wine-stable/lib/wine/x86_64-windows                      /opt/wine-stable/share/wine/mono                      /opt/wine-stable/share/wine/gecko                      /opt/wineprefix; do
-              [ -e "$d" ] && du -xsh "$d" 2>/dev/null
+            for w in /opt/wine-stable /opt/wine-devel /opt/wine-staging; do
+              [ -e "$w" ] || continue
+              du -xsh "$w" "$w"/lib/wine/*-unix "$w"/lib/wine/*-windows \
+                "$w"/share/wine/mono "$w"/share/wine/gecko 2>/dev/null
             done
+            [ -e /usr/lib/wine ] && du -xsh /usr/lib/wine
+            du -xsh /opt/wineprefix 2>/dev/null
             echo "-- which wine runs, and its version --"
             command -v wine; wine --version 2>/dev/null
             echo "-- is pgrep present? terminal_running needs it --"
             command -v pgrep || echo "pgrep ABSENT"
           ' 2>&1 | tee -a "$GITHUB_STEP_SUMMARY"
           echo '```' >> "$GITHUB_STEP_SUMMARY"
+
+      # The pins in assets/requirements.txt need cp313 win_amd64 wheels; this
+      # proves they installed and that the binding imports under this Wine.
+      - name: Windows Python imports the binding
+        run: |
+          docker run --rm --entrypoint /bin/sh mt5-terminal:ci -c \
+            'wine python -c "import sys, MetaTrader5, numpy, pandas; print(sys.version.split()[0], MetaTrader5.__version__, numpy.__version__, pandas.__version__)"'
 
       # Step 2: Smoke test
       - name: Smoke test — container starts
@@ -208,6 +219,28 @@ jobs:
           fi
 
           docker logs mt5-terminal-test | grep -q "supervisord started" && echo "✅ Supervisord started" || echo "⚠️ Supervisord startup check failed"
+
+          # **The terminal's own log line, not the container's uptime.** On the
+          # terminal host build 6410 logged "build 6410 started" under
+          # 12.0-rc2. There is no broker login here, so this cannot show the
+          # binding connecting; whether the debugger refusal on 10.0 logged the
+          # same line first was not measured. The log is UTF-16LE.
+          found=""
+          for _ in $(seq 1 48); do
+            found=$(docker exec mt5-terminal-test sh -c \
+              'for f in /opt/wineprefix/drive_c/Metatrader-5/logs/*.log; do [ -f "$f" ] && iconv -f UTF-16LE -t UTF-8 "$f"; done 2>/dev/null' \
+              | grep -a "build [0-9]* started" | tail -1 || true)
+            [ -n "$found" ] && break
+            sleep 5
+          done
+          if [ -n "$found" ]; then
+            echo "✅ terminal logged: $found"
+          else
+            echo "❌ the terminal logged no start line in 240s"
+            docker exec mt5-terminal-test sh -c 'ls -la /opt/wineprefix/drive_c/Metatrader-5/logs/; pgrep -af terminal64' || true
+            docker logs --tail 200 mt5-terminal-test
+            exit 1
+          fi
 
       - name: Cleanup container
         if: always()

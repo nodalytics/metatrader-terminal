@@ -14,7 +14,7 @@ the API has to run inside the same Wine prefix as the terminal, as Windows
 Python:
 
 ```
-run-server.sh  ->  wine python -m app          # C:\Python39, not /usr/bin/python3
+run-server.sh  ->  wine python -m app          # Windows Python 3.13, not /usr/bin/python3
 run-mt5.sh     ->  wine terminal64.exe /portable
 ```
 
@@ -218,8 +218,8 @@ The two things that make this work, both learned the hard way:
 ```mermaid
 graph LR
     g["golang:1.14<br/>build easy-novnc"] --> b
-    p["tobix/pywine:3.9<br/>Wine + Windows Python"] --> b
-    b["build stage<br/>apt - winehq - wine pip<br/>xvfb-run run-mt5.sh BUILD_MODE=1"]
+    p["tobix/pywine:3.13<br/>trixie, Wine + Windows Python"] --> b
+    b["build stage<br/>apt - winehq-devel 12.0-rc2 - wine pip<br/>xvfb-run run-mt5.sh BUILD_MODE=1"]
     b --> f["FROM scratch<br/>COPY --from=build / /"]
     f --> img["~9.4GB image"]
 

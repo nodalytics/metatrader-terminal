@@ -139,12 +139,12 @@ If building the image from source, the Dockerfile uses cached layers ordered by 
 | Layer | What it does | Rebuilds when... |
 | :--- | :--- | :--- |
 | System deps | Installs VNC, nginx, supervisor | Base image or apt list changes |
-| MT5 install | Downloads and installs MT5 under Wine 7.0 | `run-mt5.sh` changes |
-| Wine upgrade | Upgrades Wine 7.0 → 10.0 for IPC compatibility | `wine_fix.sh` changes |
-| Python deps | `pip install` under Wine 10.0 | `requirements.txt` changes |
+| Wine | Replaces the base's Wine 10.0 with `winehq-devel` 12.0-rc2, win11, AeDebug cleared | The pinned `WINE_DEVEL_VERSION` changes |
+| MT5 install | Downloads and installs MT5 under that Wine | `run-mt5.sh` changes |
+| Python deps | `pip install` into the base's Windows Python 3.13 | `requirements.txt` changes |
 | App code | Copies auto-login, API, configs | **Any code change (instant)** |
 
-MT5 is installed under Wine 7.0 (fast), then Wine is upgraded to 10.0. Python packages are installed after the upgrade so they run under the correct Wine version. This keeps install times down while ensuring runtime IPC compatibility with MT5 build 5727+.
+Wine comes first because MT5 build 6410 will not start under Wine 10.0 (it reports a debugger and exits); 12.0-rc2 is the version it was measured starting on.
 
 ```bash
 # Build from source
