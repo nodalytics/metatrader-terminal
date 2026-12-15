@@ -295,7 +295,7 @@ if [ "$(stat -c '%s' "$MT5_EXE" 2>/dev/null || echo 0)" -lt "$MT5_MIN_BYTES" ]; 
 
     # Ask the terminal not to self-update, before any launch, so it does not
     # move to a build newer than the pinned MetaTrader5 Python library
-    # (5.0.5640 on PyPI).
+    # (5.0.6231 on PyPI).
     #
     # **Kept because it is harmless, not because it works.** It did not prevent
     # the 2026-09-29 self-update - see the note above. MetaQuotes does not
@@ -342,6 +342,19 @@ fi
 # exits immediately if no server is configured; the auto-login process
 # needs the terminal open to enter login details via VNC.
 LOGIN_MARKER="/tmp/login_complete"
+
+# Build 6410 refuses to start while AeDebug names a debugger. The Dockerfile
+# deletes it at build time, but deploy mounts a volume over /opt/wineprefix, so
+# a prefix seeded from an older image never saw that edit. Idempotent.
+clear_aedebug() {
+    local k
+    for k in 'HKLM\Software\Microsoft\Windows NT\CurrentVersion\AeDebug' \
+        'HKLM\Software\Wow6432Node\Microsoft\Windows NT\CurrentVersion\AeDebug'; do
+        timeout 60 wine reg delete "$k" /v Debugger /f >/dev/null 2>&1 || true
+        timeout 60 wine reg add "$k" /v Auto /t REG_SZ /d 0 /f >/dev/null 2>&1 || true
+    done
+}
+clear_aedebug
 
 # Once at start too, not only before this loop's own launches: the API calls
 # `mt5.initialize(MT5_PATH)`, which starts the terminal straight from disk, and

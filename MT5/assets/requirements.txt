@@ -1,8 +1,10 @@
-numpy==1.22.4  # 1.22 fixes CVE-2021-34141; 1.24+ drops aliases pandas 1.4 uses
-MetaTrader5==5.0.5640
+# Windows Python 3.13 under Wine: every compiled pin needs a cp313 win_amd64
+# wheel, because the prefix has no compiler. numpy 1.x publishes none.
+numpy==2.2.6
+MetaTrader5==5.0.6231
 pyparsing==2.4.7
 # mt5linux
-pandas==1.4.1
+pandas==2.3.3
 # 
 vncdotool 
 python-dotenv

@@ -6,7 +6,7 @@ RUN go mod init build && \
     go build -o /bin/easy-novnc github.com/geek1011/easy-novnc
 
 # Build stage. Flattened into a single layer at the bottom of this file.
-FROM docker.io/tobix/pywine:3.9 AS build
+FROM docker.io/tobix/pywine:3.13 AS build
 
 # ----------------------------------------------------------------------------------------------
 LABEL org.opencontainers.image.source=https://github.com/nodalytics/metatrader-terminal
@@ -30,42 +30,11 @@ ENV MT5_LOGIN=0 \
     VNC_USER=mt5_user \
     VNC_PASSWORD=password
 
-# **Debian 11 is end-of-life, so the mirror no longer holds its packages.**
-#
-# `tobix/pywine:3.9` is built on bullseye, whose support ended in 2026 and whose
-# archive has moved to `archive.debian.org`. The CDN at `deb.debian.org` still
-# answers for the *index* - so `apt-get update` succeeds - and then **404s on the
-# .deb files themselves**, which surfaces as `apt-get install` exiting 100 with
-# no package named in the error. That is why this layer built on 2026-09-11 and
-# failed on 2026-09-12 with the Dockerfile untouched.
-#
-# Pointing at the archive is the standard remedy, and it is **main alone**.
-# Neither `bullseye-updates` nor a security suite exists there - both spellings
-# were tried and both 404 on their Release file, which makes `apt-get update`
-# exit 100 and breaks the `&&` chain before install is even reached. The
-# packages themselves are all in `main`, which is why this works.
-#
-# `Check-Valid-Until=false` because an archived Release file is past its expiry
-# by definition and apt refuses it otherwise. **Passed to this one command, not
-# written into `apt.conf.d`.** A file there is permanent: every later `apt-get`
-# in this image, and every one a future layer adds, would silently accept a
-# stale index - which is a security option with a much wider scope than the
-# problem that needed it.
-#
-# **http, and that is not the weak part.** apt verifies every package against a
-# GPG-signed `Release`, so the integrity guarantee comes from the signature
-# chain rather than the transport; plain http is what Debian's own default
-# `sources.list` ships. https would add confidentiality about *which* packages
-# are fetched, and this base image has no CA certificates, so requiring it would
-# trade a real build for a marginal gain.
-#
-# **This pins the image to unpatched packages**, which is the real cost of an
-# EOL base and the reason the note below is not decoration.
-#
-# The real fix is a base image that is not EOL. This keeps the build green until
-# that move is made deliberately rather than under a deadline.
-RUN echo 'deb http://archive.debian.org/debian bullseye main' > /etc/apt/sources.list && \
-    apt-get -o Acquire::Check-Valid-Until=false -o Acquire::Retries=3 update && \
+# **trixie, because WineHQ publishes nothing past 10.0 for bullseye** and MT5
+# build 6410 needs newer (layer 1). `pywine:3.9` was bullseye, EOL, and built
+# only through an `archive.debian.org` override; `3.13` is trixie on the live
+# mirror, so the override and its unpatched packages are gone.
+RUN apt-get -o Acquire::Retries=3 update && \
     apt-get install -y --no-install-recommends \
     openbox \
     tigervnc-standalone-server \
@@ -101,7 +70,32 @@ COPY assets/menu.xml /etc/xdg/openbox/
 
 WORKDIR ${HOME}
 
-# Layer 1: Install MT5 terminal under Wine 7.0
+# Layer 1: Wine 12.0-rc2 over the base's 10.0, before the terminal is installed.
+# MT5 build 6410 (LiveUpdate 2026-12-13) stops at startup under Wine 10.0 with
+# "A debugger has been found running in your system", so the binding never
+# connects (-10003); deleting the AeDebug `Debugger` value alone did not fix it.
+# Measured 2026-12-15: the same 121,120,528-byte terminal64.exe starts on
+# 12.0-rc2 with win11 and that value deleted. Forum reports put the floor at
+# Wine 11.7; WineHQ's stable 11.0 is below it, so devel, pinned exactly.
+ARG WINE_DEVEL_VERSION=12.0~rc2~trixie-1
+# winehq-devel's dependencies are exact-version, so pinning it pins the rest.
+# The base's wine-stable is purged so the flatten below can drop it.
+RUN apt-get -o Acquire::Retries=3 update && \
+    DEBIAN_FRONTEND=noninteractive apt-get install -y \
+        "winehq-devel=${WINE_DEVEL_VERSION}" && \
+    dpkg-query -W -f '${binary:Package}\n' 'wine*-stable*' 2>/dev/null | \
+        xargs -r apt-get purge -y && \
+    apt-get clean && rm -rf /var/lib/apt/lists/* && \
+    wine --version | grep -qx 'wine-12.0-rc2' && \
+    winecfg -v=win11 && \
+    for k in 'HKLM\Software\Microsoft\Windows NT\CurrentVersion\AeDebug' \
+             'HKLM\Software\Wow6432Node\Microsoft\Windows NT\CurrentVersion\AeDebug'; do \
+        wine reg delete "$k" /v Debugger /f >/dev/null 2>&1 || true; \
+        wine reg add "$k" /v Auto /t REG_SZ /d 0 /f; \
+    done && \
+    { wineserver -k 2>/dev/null || true; }
+
+# Layer 2: Install the MT5 terminal under that Wine
 # `run-mt5.sh` reads `MT5_SETUP_URL` to choose the installer, but the install
 # happens *here*, at build time, so without an ARG the variable could never
 # reach it and the pin it documents was unreachable for an image build. Empty
@@ -136,16 +130,7 @@ RUN chmod +x /tmp/run-mt5.sh && \
       fi; \
       exit "$s"; }
 
-# Layer 2: Upgrade Wine 7.0 to 10.0 (MT5 build 5727+ needs Wine 10.0 for IPC)
-# The base image has the WineHQ repo pre-configured.
-RUN rm -f /etc/apt/sources.list.d/winehq.list && \
-    apt-get update -qq && \
-    DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --allow-downgrades winehq-stable && \
-    apt-get clean && rm -rf /var/lib/apt/lists/* && \
-    winecfg -v=win11 && \
-    wineserver -k 2>/dev/null || true
-
-# Layer 3: Install Python dependencies under Wine 10.0
+# Layer 3: Install Python dependencies under the same Wine
 COPY assets/requirements.txt /tmp/requirements.txt
 COPY api/requirements.txt /tmp/api-requirements.txt
 RUN wine pip install --no-cache-dir wheel && \
@@ -171,10 +156,11 @@ CMD ["/root/entrypoint.sh"]
 # Flatten
 # ----------------------------------------------------------------------------
 # **Wine is installed twice and only one copy is reachable.** The base ships
-# Wine 7.0; layer 2 above installs Wine 10.0 over it because MT5 build 5727+
-# needs 10.0 for IPC. Docker layers are additive, so the superseded 7.0 files
-# stay in the lower layer for the life of the image - measured at 9.41GB, of
-# which the Wine 10 layer alone is 2.96GB and the base's Wine layer 1.84GB.
+# Wine 10.0 in `/opt/wine-stable`; layer 1 purges it and installs 12.0-rc2 in
+# `/opt/wine-devel`. Docker layers are additive, so the purged files stay in
+# the lower layer for the life of the image. Under the 3.9 base (7.0 then 10.0)
+# that was 9.41GB, 1.84GB of it the superseded Wine; CI's "where the bytes are"
+# step prints the figures for this base.
 #
 # BuildKit has no `--squash`, so the supported way to drop what a later layer
 # overwrote is to copy the finished filesystem into a fresh image. Everything

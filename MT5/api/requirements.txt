@@ -13,7 +13,7 @@ MetaTrader5; sys_platform == 'win32'
 pydantic<2.0.0
 apscheduler
 prometheus-fastapi-instrumentator
-greenlet==2.0.2  # Fixes "Microsoft Visual C++ 14.0 or greater is required" in Wine
+greenlet==3.2.4  # has a cp313 win_amd64 wheel; without one pip compiles, and Wine has no MSVC
 pytz>=2025.2
 pytest
 httpx
