@@ -182,7 +182,7 @@ jobs:
             [ -e /usr/lib/wine ] && du -xsh /usr/lib/wine
             du -xsh /opt/wineprefix 2>/dev/null
             echo "-- which wine runs, and its version --"
-            command -v wine; wine --version 2>/dev/null
+            command -v wine; timeout 60 wine --version 2>/dev/null
             echo "-- is pgrep present? terminal_running needs it --"
             command -v pgrep || echo "pgrep ABSENT"
           ' 2>&1 | tee -a "$GITHUB_STEP_SUMMARY"
@@ -190,23 +190,31 @@ jobs:
 
       # The pins in assets/requirements.txt need cp313 win_amd64 wheels; this
       # proves they installed and that the binding imports under this Wine.
+      #
+      # **Unconfined, because this runner's seccomp refuses Wine 12.** Measured
+      # 2026-12-15 on kernel 7.0.0-1020-azure, Docker 29.4.2: default seccomp
+      # fails `socket(AF_UNIX)` with ENOSYS ("wine: socket : Function not
+      # implemented"); unconfined imports cleanly. The terminal host (kernel
+      # 6.8) runs the same Wine under default seccomp. The default arm still
+      # runs and is reported, so a host that starts refusing it shows here.
       - name: Windows Python imports the binding
+        timeout-minutes: 10
         run: |
-          uname -r; docker version --format '{{.Server.Version}}'
-          probe='wine python -c "import sys, MetaTrader5, numpy, pandas; print(sys.version.split()[0], MetaTrader5.__version__, numpy.__version__, pandas.__version__)"'
-          echo "-- default seccomp --"
-          docker run --rm --entrypoint /bin/sh mt5-terminal:ci -c "$probe" || echo "default: rc=$?"
+          echo "kernel $(uname -r), docker $(docker version --format '{{.Server.Version}}')"
+          probe='timeout 240 wine python -c "import sys, MetaTrader5, numpy, pandas; print(sys.version.split()[0], MetaTrader5.__version__, numpy.__version__, pandas.__version__)"'
+          echo "-- default seccomp (reported, not gating) --"
+          docker run --rm --entrypoint /bin/sh mt5-terminal:ci -c "$probe" 2>&1 || echo "default seccomp: rc=$?"
           echo "-- seccomp unconfined --"
-          docker run --rm --security-opt seccomp=unconfined --entrypoint /bin/sh mt5-terminal:ci -c "$probe" || echo "unconfined: rc=$?"
-          echo "-- strace of the default --"
-          docker run --rm --entrypoint /bin/sh mt5-terminal:ci -c 'WINEDEBUG=+server wine cmd /c ver 2>&1 | tail -5' || true
-          exit 1
+          docker run --rm --security-opt seccomp=unconfined --entrypoint /bin/sh mt5-terminal:ci -c "$probe"
 
       # Step 2: Smoke test
+      # Unconfined for the reason given on the import step above.
       - name: Smoke test — container starts
+        timeout-minutes: 10
         run: |
           docker run -d \
             --name mt5-terminal-test \
+            --security-opt seccomp=unconfined \
             -p 18812:18812 \
             -p 5900:5900 \
             -e MT5_LOGIN=123456 \
@@ -234,7 +242,7 @@ jobs:
           # same line first was not measured. The log is UTF-16LE.
           found=""
           for _ in $(seq 1 48); do
-            found=$(docker exec mt5-terminal-test sh -c \
+            found=$(timeout 20 docker exec mt5-terminal-test sh -c \
               'for f in /opt/wineprefix/drive_c/Metatrader-5/logs/*.log; do [ -f "$f" ] && iconv -f UTF-16LE -t UTF-8 "$f"; done 2>/dev/null' \
               | grep -a "build [0-9]* started" | tail -1 || true)
             [ -n "$found" ] && break

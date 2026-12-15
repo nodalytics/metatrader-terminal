@@ -350,8 +350,8 @@ clear_aedebug() {
     local k
     for k in 'HKLM\Software\Microsoft\Windows NT\CurrentVersion\AeDebug' \
         'HKLM\Software\Wow6432Node\Microsoft\Windows NT\CurrentVersion\AeDebug'; do
-        wine reg delete "$k" /v Debugger /f >/dev/null 2>&1 || true
-        wine reg add "$k" /v Auto /t REG_SZ /d 0 /f >/dev/null 2>&1 || true
+        timeout 60 wine reg delete "$k" /v Debugger /f >/dev/null 2>&1 || true
+        timeout 60 wine reg add "$k" /v Auto /t REG_SZ /d 0 /f >/dev/null 2>&1 || true
     done
 }
 clear_aedebug
