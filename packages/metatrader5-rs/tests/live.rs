@@ -229,3 +229,53 @@ fn an_order_round_trip_executes_and_closes() {
         .count();
     assert_eq!(left, 0, "the probe must leave nothing open");
 }
+
+/// `login` (cmd 5) against the real terminal.
+///
+/// Credentials come from the environment, never from the source. The run
+/// re-authenticates the terminal, so it finishes by logging back in to the
+/// account it found, leaving the session as it was.
+#[test]
+#[ignore = "needs credentials in the environment, and re-authenticates the terminal"]
+fn login_accepts_the_right_password_and_refuses_a_wrong_one() {
+    let _guard = terminal();
+    let path = std::env::var("MT5_TERMINAL").expect("MT5_TERMINAL");
+    let account: i64 = std::env::var("MT5_LOGIN")
+        .expect("MT5_LOGIN")
+        .parse()
+        .expect("MT5_LOGIN is a number");
+    let password = std::env::var("MT5_PASSWORD").expect("MT5_PASSWORD");
+    let server = std::env::var("MT5_SERVER").expect("MT5_SERVER");
+
+    // login refuses an unverified connection, so connect by the path we
+    // trust rather than by discovery.
+    let mut c = Client::connect_to_terminal(&path, Duration::from_secs(5)).unwrap();
+    c.handshake().unwrap();
+
+    let before = c.account_info().unwrap();
+    assert_eq!(
+        before.login, account,
+        "the terminal is on a different account than the environment names"
+    );
+
+    assert!(
+        c.login(account, &password, &server).unwrap(),
+        "the right password was refused"
+    );
+    let after = c.account_info().unwrap();
+    assert_eq!(after.login, account);
+    assert!(c.terminal_info().unwrap().connected, "still connected");
+
+    // The negative control. Without it, a login that ignored its arguments
+    // and always reported success would pass the assertion above.
+    let refused = c
+        .login(account, &format!("{password}-wrong"), &server)
+        .unwrap();
+
+    // Leave the session as it was found, whatever the control did.
+    let restored = c.login(account, &password, &server).unwrap();
+
+    assert!(!refused, "a wrong password was accepted");
+    assert!(restored, "could not log back in after the control");
+    assert_eq!(c.account_info().unwrap().login, account);
+}

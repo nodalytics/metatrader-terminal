@@ -4,6 +4,7 @@
 //! terminal; `connect`/`connect_auto` supply the Windows pipe.
 
 use std::io::{Read, Write};
+use std::time::{Duration, Instant};
 
 use crate::codec::{encode_request, read_response, Arg, CodecError, Response};
 use crate::constants::Timeframe;
@@ -14,6 +15,17 @@ use crate::structs::{
 };
 use crate::trade::{decode_trade_result, TradeRequest, TradeResult};
 use crate::types::{decode_book, decode_rates, MqlBookInfo, MqlRates, MqlTick, RECORD_LEN};
+
+/// How long to wait for the terminal to settle before trusting `connected`.
+/// A refusal was measured dropping the link within about 60ms; this leaves
+/// room above that without making a successful login feel slow.
+const LOGIN_SETTLE: Duration = Duration::from_millis(250);
+
+/// How long a login may take to come back, measured at about 1.2s.
+const LOGIN_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// How often to re-read `connected` while waiting.
+const LOGIN_POLL: Duration = Duration::from_millis(50);
 
 /// Command ids, as observed on the wire.
 pub mod cmd {
@@ -212,10 +224,37 @@ impl<T: Read + Write> Client<T> {
     /// that terminal already holds, and the terminals available to test
     /// against are ones real strategies are attached to.
     pub fn login(&mut self, account: i64, password: &str, server: &str) -> Result<bool> {
+        self.login_within(account, password, server, LOGIN_TIMEOUT)
+    }
+
+    /// `login`, with a limit on how long to wait for the terminal to settle.
+    ///
+    /// The command's own reply says nothing. Measured against a live terminal,
+    /// a correct and a deliberately wrong password both answer `cmd=5`,
+    /// `status=1`, zero-length payload - so a client that reads the reply
+    /// reports success for any password at all.
+    ///
+    /// What actually moves is `terminal_info().connected`:
+    ///
+    /// - a refused password drops it within about 60ms,
+    /// - an accepted one, from a disconnected state, restores it in about 1.2s,
+    /// - an accepted one for the account already logged in never drops it.
+    ///
+    /// Hence the settle wait. Reading `connected` straight away would see the
+    /// link a refusal has not yet dropped and call that success. The account
+    /// number is no help either: it keeps reporting the requested account while
+    /// disconnected.
+    pub fn login_within(
+        &mut self,
+        account: i64,
+        password: &str,
+        server: &str,
+        timeout: Duration,
+    ) -> Result<bool> {
         if self.verified_exe.is_none() {
             return Err(ClientError::ServerNotVerified);
         }
-        let r = self.call(
+        self.call(
             cmd::LOGIN,
             &[
                 Arg::U32(0),
@@ -224,7 +263,18 @@ impl<T: Read + Write> Client<T> {
                 Arg::Str(server),
             ],
         )?;
-        Ok(r.status == 1)
+
+        std::thread::sleep(LOGIN_SETTLE);
+        let deadline = Instant::now() + timeout;
+        loop {
+            if self.terminal_info()?.connected {
+                return Ok(true);
+            }
+            if Instant::now() >= deadline {
+                return Ok(false);
+            }
+            std::thread::sleep(LOGIN_POLL);
+        }
     }
 
     /// Place an order.
@@ -390,7 +440,7 @@ impl<T: Read + Write> Client<T> {
 mod windows_impl {
     use super::{Client, ClientError, Result};
     use crate::pipe::{find_terminal_pipes, PipeTransport};
-    use std::time::Duration;
+    use std::time::{Duration, Instant};
 
     impl Client<PipeTransport> {
         /// Connect to the only terminal pipe published.
@@ -443,9 +493,9 @@ mod windows_impl {
                 .map_err(ClientError::Io)?;
             // The terminal opens its pipe some seconds after the process
             // starts; a connect before then fails rather than waiting.
-            let deadline = std::time::Instant::now() + timeout;
+            let deadline = Instant::now() + timeout;
             let mut last = None;
-            while std::time::Instant::now() < deadline {
+            while Instant::now() < deadline {
                 match Self::connect_to_terminal(exe_path, Duration::from_millis(500)) {
                     Ok(c) => return Ok(c),
                     Err(e) => last = Some(e),
