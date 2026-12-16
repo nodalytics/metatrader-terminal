@@ -1,18 +1,18 @@
-//! A moving-average crossover bot, the shape one would write with the Python
+//! A moving-average crossover, the shape one would write with the Python
 //! package: connect, inspect the session, pull history, compute a signal, act
 //! on it, repeat.
 //!
 //! It runs until interrupted.
 //!
 //! ```text
-//! cargo run --release --bin bot                       # dry run, places nothing
-//! MT5_BOT_LIVE=1 cargo run --release --bin bot        # places real orders
+//! cargo run --release --bin sma-crossover                 # dry run, places nothing
+//! MT5_LIVE=1 cargo run --release --bin sma-crossover      # places real orders
 //! ```
 //!
 //! **A dry run is the default on purpose.** It walks the whole path and calls
 //! `order_check` where it would call `order_send`, so the request is built and
 //! validated by the terminal without reaching the venue. Nothing places an
-//! order until `MT5_BOT_LIVE=1` is set, because an example that trades the
+//! order until `MT5_LIVE=1` is set, because an example that trades the
 //! moment it is run is a trap.
 //!
 //! Environment:
@@ -111,7 +111,7 @@ fn connect() -> Fallible<Client<metatrader5::pipe::PipeTransport>> {
 fn main() -> Fallible<()> {
     let symbol = env("MT5_SYMBOL", "EURUSD");
     let volume: f64 = env("MT5_VOLUME", "0.01").parse()?;
-    let live = env("MT5_BOT_LIVE", "0") == "1";
+    let live = env("MT5_LIVE", "0") == "1";
 
     let mut mt5 = connect()?;
     println!("terminal build {}", mt5.handshake()?);
@@ -238,7 +238,7 @@ fn main() -> Fallible<()> {
 
 #[cfg(not(windows))]
 fn main() {
-    eprintln!("the bot needs a MetaTrader 5 terminal, so it runs on Windows");
+    eprintln!("this example needs a MetaTrader 5 terminal, so it runs on Windows");
     eprintln!("(under Wine, build for Windows and run the binary inside the prefix)");
     std::process::exit(1);
 }
