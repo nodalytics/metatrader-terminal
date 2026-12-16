@@ -5,6 +5,7 @@ named-pipe protocol directly — no Python, no `MetaTrader5` package, no NumPy.
 
 ```rust
 use metatrader5::client::Client;
+use metatrader5::constants::Timeframe;
 use std::time::Duration;
 
 // Finds the running terminal, on Windows and inside a Wine prefix alike.
@@ -14,13 +15,16 @@ println!("terminal build {}", mt5.handshake()?);
 let tick = mt5.symbol_info_tick("EURUSD")?;
 println!("{} / {}", tick.bid, tick.ask);
 
+let bars = mt5.copy_rates_from_pos("EURUSD", Timeframe::M1, 0, 100)?;
+println!("{} bars, last close {}", bars.len(), bars[bars.len() - 1].close);
+
 let account = mt5.account_info()?;
 println!("{} {}", account.balance, account.currency);
 ```
 
-The wire format is documented with the rest of the protocol work, in
-`research/specs/2026-12-16-mt5-core-pyd-protocol.md` of the research
-repository, not here.
+The protocol itself, how it was decoded, and the evidence for what is proven
+are documented in `research/specs/2026-12-16-mt5-core-pyd-protocol.md` of the
+research repository, not here.
 
 ## What it covers
 
@@ -29,76 +33,38 @@ repository, not here.
 | Quotes and bars | `symbol_info_tick`, `copy_ticks_from`, `copy_ticks_range`, `copy_rates_from_pos` |
 | Streaming | `TickStream`, which polls and de-duplicates across the millisecond boundary |
 | Structures | `account_info`, `terminal_info`, `symbol_info` (96 fields), `orders_get`, `positions_get`, `history_deals` |
-| Session | `connect_auto`, `connect_to_terminal`, `launch` (the equivalent of `initialize(path=...)`), `login` |
+| Session | `connect_auto`, `connect_to_terminal`, `launch`, `login` |
 | Market depth | `market_book_add`, `market_book_release`, `market_book_get` |
 | Constants | The terminal's 223 constants, as 8 enums plus `constants::raw` |
 
-## Finding the terminal
+## Connecting
 
-The terminal names its pipe after a digest of its own executable path:
+```rust
+// Find whatever terminal is running.
+Client::connect_auto(timeout)?;
 
+// Or name the installation, which works whether or not it is running yet.
+Client::connect_to_terminal(r"C:\Metatrader-5\terminal64.exe", timeout)?;
+Client::launch(r"C:\Metatrader-5\terminal64.exe", timeout)?;
+
+// Or connect to a pipe name you already hold.
+Client::connect(r"\\.\pipe\MT5.Terminal.<64 hex>", timeout)?;
 ```
-MT5.Terminal. + UPPER(SHA256(UTF-16LE(lower("\\?\" + path to terminal64.exe))))
-```
 
-So a name can be computed rather than discovered, which is what makes this
-work under Wine. Three entry points:
+A terminal's pipe name is derived from its executable path, so
+`connect_to_terminal` needs nothing running to discover and two installations
+in different directories never collide. `connect_auto` goes by the process
+list; with more than one terminal running it returns `Discovery(n)` and leaves
+the choice to the caller.
 
-- `connect_auto` — enumerates **processes** and derives each terminal's pipe.
-  Several terminals in different directories resolve to distinct pipes; more
-  than one running yields `Discovery(n)` so the caller chooses.
-- `connect_to_terminal(exe_path)` — derives the name from a path directly.
-- `launch(exe_path)` — spawns the terminal if it is not running, then connects.
+`launch` is the equivalent of the Python package's `initialize(path=...)`: it
+starts the terminal if it is not already up, then connects.
 
-`connect(name)` remains for a name you already hold.
-
-## Wine
-
-Everything above works inside a Wine prefix, with one exception: **the pipe
-namespace cannot be listed there at all**. `NtOpenFile` on `\??\pipe\`
-succeeds and `NtQueryDirectoryFile` returns `STATUS_BAD_DEVICE_TYPE`, so the
-failure is below Win32 and no shim reaches it. Process enumeration does work,
-which is why discovery goes that way round.
-
-This is a Windows binary running inside the prefix, not a Linux binary. Wine
-implements named pipes internally, so a native Linux process has no path to
-one.
-
-## Sending credentials
-
-`login` puts a password on the wire, and the pipe name is derived by a rule
-that is published — so another local process could create that name first and
-collect whatever is sent. Connecting by path therefore **verifies the server's
-identity** (`GetNamedPipeServerProcessId`, then a comparison of the serving
-process's own image path), and `login` refuses with `ServerNotVerified` on a
-connection where that check never ran.
-
-`login` also changes which account the *terminal* is attached to, affecting
-every other client of it. Its argument shape comes from a captured frame and
-is deliberately not exercised against a live terminal: a login displaces
-whatever session that terminal holds.
-
-## What is proven, and what is not
-
-Everything was decoded by watching real traffic at `ntdll!NtWriteFile` and
-`NtReadFile`, and each structure layout by aligning a captured response
-against the values the Python package parsed from those same bytes.
-
-| Area | Status |
-|---|---|
-| Framing, status handling, short reads | Verified live, build 6411 |
-| Quotes, bars, ticks | Verified live |
-| `AccountInfo`, `TerminalInfo`, `SymbolInfo`, `TradeOrder`, `TradePosition`, `TradeDeal` | Verified live. The strongest checks are internal identities: `equity == balance + profit`, and `(ask - bid) / point == spread` |
-| Pipe-name derivation | Reproduces a live terminal's digest; exercised on Windows and under Wine |
-| Market depth | Request bytes verified against captured frames. **The `MqlBookInfo` response layout is not validated** — every venue reachable from here refuses the subscription, so no real record has been seen |
-| `login` | Implemented from a captured frame, **not exercised live** |
-| `order_send` | Not implemented. Its id is 161, confirmed by capture |
-
-Fields that were zero or empty in every capture are placed by packing rather
-than confirmed by value — `commission`, `fee` and `external_id` among them.
-One is unresolved and says so in the code: a position record carries an extra
-8-byte numeric slot the package does not expose, so which of two offsets is
-`swap` is undecided.
+**`login` needs a connection whose server was verified**, which means one made
+by `connect_to_terminal` or `launch` with a path you trust. On any other
+connection it refuses with `ServerNotVerified` rather than putting a password
+on the wire. Note that a login also changes which account the *terminal* is
+attached to, affecting every other client of it.
 
 ## Two failure modes worth knowing
 
@@ -127,8 +93,7 @@ cargo test                  # codec, records and structures; runs anywhere
 cargo test -- --ignored     # needs a terminal on this machine
 ```
 
-Structure tests use **synthetic fixtures only**: a real response carries an
-account number, a server name and a strategy comment, so no captured bytes
-live in this repository. The live tests serialize themselves, because the
-terminal is a one-at-a-time resource and `cargo test` runs binaries in
-parallel.
+Structure tests use synthetic fixtures only: a real response carries an account
+number, a server name and a strategy comment, so no captured bytes live in this
+repository. The live tests serialize themselves, because the terminal is a
+one-at-a-time resource and `cargo test` runs binaries in parallel.
