@@ -6,7 +6,7 @@ use metatrader5::client::Client;
 use metatrader5::constants::Timeframe;
 use metatrader5::pipe::find_terminal_pipes;
 use std::sync::{Mutex, MutexGuard, OnceLock};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// The terminal answers one client at a time: run these in parallel and one
 /// of them fails, which test one varying per run. Every test here takes this
@@ -188,13 +188,16 @@ fn an_order_round_trip_executes_and_closes() {
         chk.comment
     );
     // The margin figures are a projection of the state this trade would leave,
-    // so free margin must fall short of the balance by the margin it takes.
+    // so free margin must fall short of EQUITY by the margin it takes. Not
+    // balance: the two differ by the floating profit of anything already open,
+    // so a balance-based identity holds only on a flat account and passes for
+    // the wrong reason there.
     assert!(chk.margin > 0.0, "a market order requires margin");
     assert!(
-        (chk.margin_free - (chk.balance - chk.margin)).abs() < 0.01,
-        "margin_free {} should be balance {} less margin {}",
+        (chk.margin_free - (chk.equity - chk.margin)).abs() < 0.01,
+        "margin_free {} should be equity {} less margin {}",
         chk.margin_free,
-        chk.balance,
+        chk.equity,
         chk.margin
     );
 
@@ -211,22 +214,21 @@ fn an_order_round_trip_executes_and_closes() {
 
     // Close it by ticket: this account hedges, so an opposite order without a
     // ticket opens a second position instead of closing the first.
-    let mine: Vec<_> = c
+    //
+    // Find it by the ticket THIS order produced, not by counting positions that
+    // share the magic. A magic is not unique - anything else on the account
+    // using the same one made this test count three positions and fail - and a
+    // count that must be 1 turns any other holding into a failure here.
+    let mine = c
         .positions_get()
         .unwrap()
         .into_iter()
-        .filter(|p| p.magic == PROBE_MAGIC)
-        .collect();
-    assert_eq!(mine.len(), 1, "exactly the position this test opened");
+        .find(|p| p.ticket == sent.order)
+        .expect("a position carrying the ticket this order returned");
 
     let t2 = c.symbol_info_tick("EURUSD").unwrap();
-    let mut close = TradeRequest::close(
-        "EURUSD",
-        mine[0].ticket,
-        OrderType::Sell,
-        mine[0].volume,
-        t2.bid,
-    );
+    let mut close =
+        TradeRequest::close("EURUSD", mine.ticket, OrderType::Sell, mine.volume, t2.bid);
     close.magic = PROBE_MAGIC;
     let closed = c.order_send(&close).unwrap();
     assert!(
@@ -236,13 +238,15 @@ fn an_order_round_trip_executes_and_closes() {
         closed.comment
     );
 
-    let left = c
+    // Again by ticket, not by magic: what this test must prove is that IT left
+    // nothing behind, and counting a shared magic also fails on someone else's
+    // position.
+    let still_open = c
         .positions_get()
         .unwrap()
         .into_iter()
-        .filter(|p| p.magic == PROBE_MAGIC)
-        .count();
-    assert_eq!(left, 0, "the probe must leave nothing open");
+        .any(|p| p.ticket == sent.order);
+    assert!(!still_open, "the probe must leave its own position closed");
 }
 
 /// `login` (cmd 5) against the real terminal.
@@ -389,9 +393,23 @@ fn the_margin_calculation_agrees_with_the_order_check() {
     let t = c.symbol_info_tick("EURUSD").unwrap();
 
     // Two independent commands for the same quantity: 162 computes it, 160
-    // reports it as part of validating a request. They must agree.
+    // reports the margin of the state the request would LEAVE. Those are the
+    // same number only from flat: with 0.01 already long, a further 0.01 checks
+    // at the margin of 0.02. So the comparison has to carry the existing
+    // position, or it passes only on an idle account.
+    let held: f64 = c
+        .positions_get()
+        .unwrap()
+        .iter()
+        .filter(|p| p.symbol == "EURUSD" && p.position_type == OrderType::Buy as u32)
+        .map(|p| p.volume)
+        .sum();
+
     let calc = c
         .order_calc_margin(OrderType::Buy, "EURUSD", s.volume_min, t.ask)
+        .unwrap();
+    let calc_total = c
+        .order_calc_margin(OrderType::Buy, "EURUSD", held + s.volume_min, t.ask)
         .unwrap();
     let chk = c
         .order_check(&TradeRequest::market(
@@ -404,9 +422,23 @@ fn the_margin_calculation_agrees_with_the_order_check() {
 
     assert!(calc > 0.0, "a buy requires margin");
     assert!(
-        (calc - chk.margin).abs() < 0.01,
-        "order_calc_margin {calc} disagrees with order_check {}",
-        chk.margin
+        (calc_total - chk.margin).abs() < 0.01,
+        "order_check {} should be the margin of {} lots, which order_calc_margin \
+         puts at {calc_total} (one lot of {} costs {calc}, {held} already held)",
+        chk.margin,
+        held + s.volume_min,
+        s.volume_min
+    );
+    // And margin is linear in size, which is what makes the above meaningful.
+    let double = c
+        .order_calc_margin(OrderType::Buy, "EURUSD", s.volume_min * 2.0, t.ask)
+        .unwrap();
+    // Linear, but rounded at each quantity: 0.01 lots costs 1.07 and 0.02 costs
+    // 2.13, because the underlying figure is about 1.065 and each is rounded
+    // once. So the tolerance has to clear a cent, not sit on it.
+    assert!(
+        (double - calc * 2.0).abs() <= 0.02,
+        "margin should scale with volume: {calc} doubled is {double}"
     );
 
     // Profit over a known distance, in the direction of the trade, is positive.
@@ -485,4 +517,90 @@ fn selecting_a_symbol_makes_it_readable() {
     // readable.
     c.symbol_select("EURUSD", true).unwrap();
     assert_eq!(c.symbol_info("EURUSD").unwrap().name, "EURUSD");
+}
+
+#[test]
+#[ignore = "needs a running MT5 terminal"]
+fn depth_is_served_where_ticks_bookdepth_says_it_is() {
+    // The two halves of this are a pair: a symbol declaring depth must accept a
+    // subscription, and one declaring none must be refused without erroring.
+    // Getting only the first right is how a client reports "no venue serves a
+    // book" while a book is sitting there.
+    let _guard = terminal();
+    let mut c = Client::connect_auto(Duration::from_secs(5)).unwrap();
+    c.handshake().unwrap();
+
+    let with_depth: Vec<_> = c
+        .symbols_get()
+        .unwrap()
+        .into_iter()
+        .filter(|s| s.ticks_bookdepth > 0)
+        .map(|s| s.name)
+        .collect();
+
+    if with_depth.is_empty() {
+        // A venue may serve no depth at all; that is not a failure here.
+        assert!(
+            !c.market_book_add("EURUSD").unwrap(),
+            "no symbol declares depth, so none should accept a subscription"
+        );
+        return;
+    }
+
+    // A symbol that declares no depth is refused, and the refusal is not an
+    // error.
+    let no_depth = c
+        .symbols_get()
+        .unwrap()
+        .into_iter()
+        .find(|s| s.ticks_bookdepth == 0)
+        .map(|s| s.name)
+        .expect("some symbol declares no depth");
+    assert!(
+        !c.market_book_add(&no_depth).unwrap(),
+        "{no_depth} declares no depth but the subscription was accepted"
+    );
+    assert!(
+        c.market_book_get(&no_depth).unwrap().is_empty(),
+        "an unsubscribed symbol should read as an empty book"
+    );
+
+    // A symbol that declares depth accepts, and its book - when one arrives -
+    // is priced around the live quote.
+    let sym = &with_depth[0];
+    c.symbol_select(sym, true).unwrap();
+    assert!(
+        c.market_book_add(sym).unwrap(),
+        "{sym} declares depth {} but the subscription was refused",
+        with_depth.len()
+    );
+
+    let deadline = Instant::now() + Duration::from_secs(120);
+    let mut book = Vec::new();
+    while Instant::now() < deadline && book.is_empty() {
+        book = c.market_book_get(sym).unwrap();
+        if book.is_empty() {
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    }
+    c.market_book_release(sym).unwrap();
+
+    // Depth is sporadic, so an empty window is not a failure - a malformed one
+    // would be.
+    if !book.is_empty() {
+        let t = c.symbol_info_tick(sym).unwrap();
+        let lo = t.bid * 0.5;
+        let hi = t.ask * 2.0;
+        for level in &book {
+            assert!(
+                level.price > lo && level.price < hi,
+                "{sym} level {:?} at {} is nowhere near bid {} ask {}",
+                level.book_type,
+                level.price,
+                t.bid,
+                t.ask
+            );
+            assert!(level.volume >= 0, "negative volume means a wrong offset");
+        }
+    }
 }
