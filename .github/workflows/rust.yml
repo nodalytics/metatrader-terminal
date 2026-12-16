@@ -1,0 +1,31 @@
+name: Rust
+
+on:
+  pull_request:
+    paths: ["packages/metatrader5-rs/**", ".github/workflows/rust.yml"]
+  push:
+    branches: [main]
+    paths: ["packages/metatrader5-rs/**", ".github/workflows/rust.yml"]
+
+defaults:
+  run:
+    working-directory: packages/metatrader5-rs
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+          targets: x86_64-pc-windows-gnu
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: packages/metatrader5-rs
+      - run: cargo fmt --check
+      - run: cargo clippy --all-targets -- -D warnings
+      - run: cargo test
+      # The pipe, discovery and trade paths are Windows-only and so compile
+      # nowhere above. Without this they would break unnoticed on Linux CI.
+      - run: cargo check --all-targets --target x86_64-pc-windows-gnu

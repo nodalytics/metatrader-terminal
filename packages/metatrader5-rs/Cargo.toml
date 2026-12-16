@@ -2,8 +2,14 @@
 name = "metatrader5"
 version = "0.1.0"
 edition = "2021"
-description = "A client for the MetaTrader 5 terminal's named-pipe protocol"
+rust-version = "1.88"
+description = "A client for the MetaTrader 5 terminal's named-pipe protocol, with no Python dependency"
 license = "MIT OR Apache-2.0"
+repository = "https://github.com/nodalytics/metatrader-terminal"
+readme = "README.md"
+keywords = ["metatrader", "mt5", "trading", "forex", "ipc"]
+categories = ["api-bindings", "finance"]
+exclude = ["/target"]
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.59.0", features = ["Win32_Foundation", "Win32_Storage_FileSystem", "Win32_System_IO", "Win32_System_Pipes", "Win32_Security", "Win32_System_Threading", "Win32_System_Diagnostics_ToolHelp"] }
