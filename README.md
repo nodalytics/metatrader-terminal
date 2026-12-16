@@ -15,6 +15,38 @@ This repository packages everything needed to run a reliable MT5 instance on a L
 For what runs where, how a request reaches the terminal, and why Wine is
 in the picture at all, see **[Architecture](docs/architecture.md)**.
 
+## ⚠️ The terminal build ceiling
+
+**The terminal must stay at or below build ~6230.** `MetaTrader5==5.0.6231`
+(`MT5/assets/requirements.txt`) is not a conservative pin — it is the newest
+release that exists, and it pairs with that build. A terminal past it shares no
+working protocol with its own Python API.
+
+The failure looks like anything but a version problem. On 2026-12-15 a terminal
+on build **6411** was logged in (`6258778 - Deriv-Demo - Netting - EURUSD,H1`
+in its title bar), fully rendered, and serving a VNC desktop — while every call
+returned `(-10005, 'IPC timeout')`. No readiness marker is written, so the API
+never starts, and Docker still publishes port 8000 with nothing behind it: every
+client gets a timeout rather than a reason.
+
+Nothing stops the terminal updating itself into that state. `LiveUpdateMode=2`
+does not hold, and MetaQuotes publishes no versioned installer, so the binary
+pin in `run-mt5.sh` is the only defence — and **a fresh wineprefix has no pin**,
+installs latest, and updates straight past the ceiling. See
+[Architecture](docs/architecture.md) for the pin's state machine.
+
+**When the API does not answer, run this first:**
+
+```bash
+docker exec <container> bash /root/terminal_state.sh
+```
+
+It reports the process (via `pgrep -f`: `ps -eo comm` does not list Wine's
+Windows processes, so a running terminal reads as absent), the window inventory
+against the root's size, established sockets, the journal tail, and the
+build/package pair with a verdict. An `IPC timeout` alone cannot tell a dead
+terminal from a wedged, unrendered or too-new one, and those want opposite fixes.
+
 ## 📁 Repository Structure
 
 ```text

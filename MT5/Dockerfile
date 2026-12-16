@@ -47,6 +47,7 @@ RUN apt-get -o Acquire::Retries=3 update && \
     xdg-utils \
     htop \
     procps \
+    x11-utils \
     tar \
     xzip \
     gzip \

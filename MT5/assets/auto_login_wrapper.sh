@@ -86,6 +86,10 @@ if ! confirm_login; then
     echo "The terminal did not report a broker connection; no marker, the API will not start."
     echo "Check MT5_LOGIN, MT5_PASSWORD and MT5_SERVER, and the terminal journal."
     tail -n 5 "$LOG" 2>/dev/null
+    # An IPC timeout does not say whether the terminal is dead, wedged or
+    # merely never rendered. This does, in the same log, while the evidence
+    # is still live - the next reader should not have to go and look.
+    bash "$ASSETS/terminal_state.sh" 2>&1
     exit 1
 fi
 grep -m1 "LOGIN CONFIRMED" "$LOG"
