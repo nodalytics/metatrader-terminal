@@ -129,3 +129,49 @@ fn the_cursor_advances_to_the_newest_tick_seen() {
     stream.poll().unwrap();
     assert_eq!(stream.cursor_msc(), 4050);
 }
+
+/// One MqlTick with an explicit volume, to make two records in the same
+/// millisecond differ only in that field.
+fn tick_with_volume(time_msc: i64, bid: f64, volume: u64) -> String {
+    let mut b = Vec::new();
+    b.extend_from_slice(&(time_msc / 1000).to_le_bytes());
+    b.extend_from_slice(&bid.to_le_bytes());
+    b.extend_from_slice(&(bid + 0.00008).to_le_bytes());
+    b.extend_from_slice(&0f64.to_le_bytes());
+    b.extend_from_slice(&volume.to_le_bytes());
+    b.extend_from_slice(&time_msc.to_le_bytes());
+    b.extend_from_slice(&6u32.to_le_bytes());
+    b.extend_from_slice(&0f64.to_le_bytes());
+    assert_eq!(b.len(), 60);
+    b.iter().map(|x| format!("{x:02x}")).collect()
+}
+
+#[test]
+fn a_later_tick_in_the_same_millisecond_is_not_mistaken_for_a_duplicate() {
+    // Poll 1 sees one tick at t. Poll 2 re-reports it, as the terminal always
+    // does for the cursor millisecond, and adds a second tick at the same t
+    // that differs only in volume.
+    //
+    // The identity key decides what happens next. Keyed on
+    // (time_msc, bid, ask, flags) the new tick is indistinguishable from the
+    // old one and is dropped - a real tick lost, and only ever when ticks
+    // share a millisecond, which is when the market is busiest.
+    let t = 1_700_000_000_000;
+    let s = Scripted::new(vec![
+        ticks_reply(&[tick_with_volume(t, 1.07, 1)]),
+        ticks_reply(&[tick_with_volume(t, 1.07, 1), tick_with_volume(t, 1.07, 7)]),
+    ]);
+    let mut stream = TickStream::new(Client::with_transport(s), "X", t);
+
+    let first = stream.poll().unwrap();
+    assert_eq!(first.len(), 1);
+    assert_eq!(first[0].volume, 1);
+
+    let second = stream.poll().unwrap();
+    assert_eq!(
+        second.len(),
+        1,
+        "the second tick at this millisecond is new"
+    );
+    assert_eq!(second[0].volume, 7, "and it is the one with the new volume");
+}

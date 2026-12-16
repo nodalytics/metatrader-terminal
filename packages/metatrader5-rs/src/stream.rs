@@ -37,10 +37,23 @@ pub struct TickStream<T: Read + Write> {
 }
 
 /// What distinguishes two ticks inside one millisecond.
-type TickId = (i64, u64, u64, u32);
+type TickId = (i64, u64, u64, u64, u64, u32, u64);
 
 fn id(t: &MqlTick) -> TickId {
-    (t.time_msc, t.bid.to_bits(), t.ask.to_bits(), t.flags)
+    // The whole record, not just the quote. A fast instrument puts several
+    // ticks in one millisecond, and some of them differ only in volume or
+    // last: keying on bid/ask/flags alone drops those as duplicates. Two
+    // byte-identical records in one millisecond remain indistinguishable,
+    // which is a limit of the data rather than of this key.
+    (
+        t.time_msc,
+        t.bid.to_bits(),
+        t.ask.to_bits(),
+        t.last.to_bits(),
+        t.volume,
+        t.flags,
+        t.volume_real.to_bits(),
+    )
 }
 
 impl<T: Read + Write> TickStream<T> {
