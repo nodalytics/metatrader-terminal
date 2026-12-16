@@ -60,7 +60,9 @@ impl std::fmt::Display for CodecError {
             Self::Short => write!(f, "frame ended before its header was complete"),
             Self::Status(s) => write!(f, "terminal returned status {s}"),
             Self::Truncated => write!(f, "payload shorter than the structure it holds"),
-            Self::TooLarge(n) => write!(f, "frame claims {n} bytes, over the {MAX_FRAME_LEN} limit"),
+            Self::TooLarge(n) => {
+                write!(f, "frame claims {n} bytes, over the {MAX_FRAME_LEN} limit")
+            }
             Self::Io(e) => write!(f, "io error: {e}"),
         }
     }
@@ -105,7 +107,11 @@ pub fn parse_response(body: &[u8]) -> Result<Response, CodecError> {
     if status != SUCCESS {
         return Err(CodecError::Status(status));
     }
-    Ok(Response { cmd, status, payload: body[8..].to_vec() })
+    Ok(Response {
+        cmd,
+        status,
+        payload: body[8..].to_vec(),
+    })
 }
 
 /// Read one response: a 4-byte length, then exactly that many bytes.

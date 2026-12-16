@@ -1,13 +1,16 @@
 #![cfg(windows)]
 
 use mt5_pipe::pipe::{find_terminal_pipes, PipeTransport};
-use std::time::{Duration, Instant};
 use std::io::Write as _;
+use std::time::{Duration, Instant};
 
 #[test]
 fn discovery_returns_only_terminal_pipes() {
     for name in find_terminal_pipes().unwrap() {
-        assert!(name.starts_with(r"\\.\pipe\MT5.Terminal."), "unexpected name: {name}");
+        assert!(
+            name.starts_with(r"\\.\pipe\MT5.Terminal."),
+            "unexpected name: {name}"
+        );
     }
 }
 
@@ -16,7 +19,11 @@ fn connecting_to_a_missing_pipe_fails_fast() {
     let start = Instant::now();
     let got = PipeTransport::connect(r"\\.\pipe\MT5.Terminal.0", Duration::from_millis(500));
     assert!(got.is_err());
-    assert!(start.elapsed() < Duration::from_secs(3), "took {:?}", start.elapsed());
+    assert!(
+        start.elapsed() < Duration::from_secs(3),
+        "took {:?}",
+        start.elapsed()
+    );
 }
 
 /// A pipe server that accepts a connection and then says nothing — the
@@ -34,7 +41,10 @@ fn a_silent_server_times_out_rather_than_hanging() {
 
     // A well-formed name so discovery's validation is not what rejects it.
     let name = format!(r"\\.\pipe\MT5.Terminal.{}", "a".repeat(64));
-    let wide: Vec<u16> = OsStr::new(&name).encode_wide().chain(std::iter::once(0)).collect();
+    let wide: Vec<u16> = OsStr::new(&name)
+        .encode_wide()
+        .chain(std::iter::once(0))
+        .collect();
     let server = unsafe {
         CreateNamedPipeW(
             wide.as_ptr(),
@@ -66,5 +76,8 @@ fn a_silent_server_times_out_rather_than_hanging() {
 
     assert!(got.is_err(), "a silent server must not read successfully");
     assert_eq!(got.unwrap_err().kind(), std::io::ErrorKind::TimedOut);
-    assert!(waited < Duration::from_secs(5), "took {waited:?}, should time out near 600ms");
+    assert!(
+        waited < Duration::from_secs(5),
+        "took {waited:?}, should time out near 600ms"
+    );
 }

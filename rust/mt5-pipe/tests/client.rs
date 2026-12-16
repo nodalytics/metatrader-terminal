@@ -13,7 +13,11 @@ struct Fake {
 
 impl Fake {
     fn new(reads: Vec<Vec<u8>>, fail_after: usize) -> Self {
-        Self { reads, fail_after, served: 0 }
+        Self {
+            reads,
+            fail_after,
+            served: 0,
+        }
     }
 }
 
@@ -45,7 +49,10 @@ fn a_failed_read_poisons_the_connection() {
     let mut c = Client::with_transport(Fake::new(vec![unhex("44000000")], 1));
     assert!(c.symbol_info_tick("EURUSD").is_err());
     // The next call must refuse rather than read a stale frame.
-    assert!(matches!(c.symbol_info_tick("XAUUSD"), Err(ClientError::Poisoned)));
+    assert!(matches!(
+        c.symbol_info_tick("XAUUSD"),
+        Err(ClientError::Poisoned)
+    ));
 }
 
 #[test]
@@ -55,7 +62,10 @@ fn a_venue_status_does_not_poison() {
     let frames = vec![unhex("08000000"), unhex("ac00000000000000")];
     let mut c = Client::with_transport(Fake::new(frames, 2));
     assert!(c.symbol_info_tick("EURUSD").is_err());
-    assert!(!matches!(c.symbol_info_tick("EURUSD"), Err(ClientError::Poisoned)));
+    assert!(!matches!(
+        c.symbol_info_tick("EURUSD"),
+        Err(ClientError::Poisoned)
+    ));
 }
 
 #[test]
@@ -65,5 +75,8 @@ fn a_tick_payload_of_the_wrong_size_is_refused() {
     let body = format!("ac00000001000000{}", "11".repeat(68));
     let frames = vec![unhex("4c000000"), unhex(&body)];
     let mut c = Client::with_transport(Fake::new(frames, 2));
-    assert!(matches!(c.symbol_info_tick("EURUSD"), Err(ClientError::PayloadSize { .. })));
+    assert!(matches!(
+        c.symbol_info_tick("EURUSD"),
+        Err(ClientError::PayloadSize { .. })
+    ));
 }

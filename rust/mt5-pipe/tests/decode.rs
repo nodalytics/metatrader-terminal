@@ -27,7 +27,10 @@ fn an_absurd_length_prefix_is_refused_before_allocating() {
     // 0xffffffff bytes: a corrupt or hostile server must not make us ask the
     // allocator for 4 GiB.
     let mut r = OneByteAtATime::new(&unhex("ffffffff"));
-    assert!(matches!(read_response(&mut r), Err(CodecError::TooLarge(_))));
+    assert!(matches!(
+        read_response(&mut r),
+        Err(CodecError::TooLarge(_))
+    ));
 }
 
 #[test]
@@ -37,7 +40,9 @@ fn a_frame_at_the_limit_is_not_rejected_by_the_cap() {
     let header = (mt5_pipe::codec::MAX_FRAME_LEN as u32).to_le_bytes();
     let mut r = OneByteAtATime::new(&header);
     assert!(matches!(read_response(&mut r), Err(CodecError::Short)));
-    assert!(mt5_pipe::codec::MAX_FRAME_LEN > 200_000 * 60 + 12);
+    // A compile-time floor: lowering the cap below a full history reply
+    // would break real calls, and this refuses to build if someone does.
+    const { assert!(mt5_pipe::codec::MAX_FRAME_LEN > 200_000 * 60 + 12) };
 }
 
 #[test]
@@ -47,6 +52,9 @@ fn only_a_prefix_plus_64_hex_is_a_terminal_pipe() {
     assert!(is_terminal_pipe_name(real));
     assert!(!is_terminal_pipe_name("MT5.Terminal.evil"));
     assert!(!is_terminal_pipe_name("MT5.Terminal."));
-    assert!(!is_terminal_pipe_name(&format!("MT5.Terminal.{}", "g".repeat(64))));
+    assert!(!is_terminal_pipe_name(&format!(
+        "MT5.Terminal.{}",
+        "g".repeat(64)
+    )));
     assert!(!is_terminal_pipe_name("NotTheTerminal"));
 }

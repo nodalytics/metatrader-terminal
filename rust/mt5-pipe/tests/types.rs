@@ -3,7 +3,8 @@ use common::unhex;
 use mt5_pipe::codec::CodecError;
 use mt5_pipe::types::{decode_rates, MqlTick};
 
-const TICK: &str = "7481226b00000000cdafe600c11cf13f5ad3bce3141df13f00000000000000000000000000000000\
+const TICK: &str =
+    "7481226b00000000cdafe600c11cf13f5ad3bce3141df13f00000000000000000000000000000000\
 04b1c97ea2010000060000000000000000000000";
 
 const TWO_BARS: &str = "020000003c81226b00000000904946cec21ef13fe6965643e21ef13feb56cf49ef1bf13f\
@@ -34,5 +35,8 @@ fn decodes_two_captured_m1_bars() {
 
 #[test]
 fn a_truncated_tick_errors_rather_than_panicking() {
-    assert!(matches!(MqlTick::from_bytes(&unhex("7481226b")), Err(CodecError::Truncated)));
+    assert!(matches!(
+        MqlTick::from_bytes(&unhex("7481226b")),
+        Err(CodecError::Truncated)
+    ));
 }

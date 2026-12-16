@@ -58,7 +58,11 @@ fn live_rates_are_consecutive() {
         // The venue omits a bar for any minute with no ticks, so bars are not
         // guaranteed contiguous - only ordered and on the minute boundary.
         assert!(gap > 0, "bars must be ordered, saw a gap of {gap}");
-        assert_eq!(gap % 60, 0, "an M1 bar must land on a minute, gap was {gap}");
+        assert_eq!(
+            gap % 60,
+            0,
+            "an M1 bar must land on a minute, gap was {gap}"
+        );
         assert!(pair[0].high >= pair[0].low);
         assert!(pair[0].high >= pair[0].open && pair[0].low <= pair[0].open);
     }

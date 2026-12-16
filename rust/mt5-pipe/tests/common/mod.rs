@@ -23,7 +23,10 @@ pub struct OneByteAtATime {
 
 impl OneByteAtATime {
     pub fn new(data: &[u8]) -> Self {
-        Self { data: data.to_vec(), pos: 0 }
+        Self {
+            data: data.to_vec(),
+            pos: 0,
+        }
     }
 }
 

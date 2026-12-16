@@ -25,10 +25,17 @@ pub enum ClientError {
     /// an empty list, and the terminal may be perfectly healthy.
     EnumerationUnavailable(std::io::Error),
     /// The terminal answered a different command than was asked.
-    Mismatch { sent: u32, got: u32 },
+    Mismatch {
+        sent: u32,
+        got: u32,
+    },
     /// A reply carried a payload of the wrong size for its type, which means
     /// the record layout changed and decoding it would invent plausible data.
-    PayloadSize { cmd: u32, expected: usize, got: usize },
+    PayloadSize {
+        cmd: u32,
+        expected: usize,
+        got: usize,
+    },
     /// An earlier error left unread bytes in the pipe. Every later reply would
     /// be offset by a frame, and a same-command reply would decode cleanly as
     /// the wrong symbol's data, so the connection refuses further use.
@@ -49,7 +56,10 @@ impl std::fmt::Display for ClientError {
             Self::PayloadSize { cmd, expected, got } => {
                 write!(f, "command {cmd} returned {got} bytes, expected {expected}")
             }
-            Self::Poisoned => write!(f, "connection desynchronised by an earlier error; reconnect"),
+            Self::Poisoned => write!(
+                f,
+                "connection desynchronised by an earlier error; reconnect"
+            ),
             Self::Codec(e) => write!(f, "{e}"),
             Self::Io(e) => write!(f, "io error: {e}"),
         }
@@ -81,7 +91,10 @@ pub struct Client<T: Read + Write> {
 impl<T: Read + Write> Client<T> {
     /// Wrap an already-open transport.
     pub fn with_transport(transport: T) -> Self {
-        Self { transport, poisoned: false }
+        Self {
+            transport,
+            poisoned: false,
+        }
     }
 
     /// Whether an earlier error left the stream misaligned.
@@ -113,7 +126,10 @@ impl<T: Read + Write> Client<T> {
         self.transport.flush()?;
         let r = read_response(&mut self.transport)?;
         if r.cmd != cmd {
-            return Err(ClientError::Mismatch { sent: cmd, got: r.cmd });
+            return Err(ClientError::Mismatch {
+                sent: cmd,
+                got: r.cmd,
+            });
         }
         Ok(r)
     }
@@ -150,7 +166,12 @@ impl<T: Read + Write> Client<T> {
     ) -> Result<Vec<MqlRates>> {
         let r = self.call(
             cmd::COPY_RATES_FROM_POS,
-            &[Arg::Str(symbol), Arg::U32(timeframe), Arg::U32(start_pos), Arg::U32(count)],
+            &[
+                Arg::Str(symbol),
+                Arg::U32(timeframe),
+                Arg::U32(start_pos),
+                Arg::U32(count),
+            ],
         )?;
         Ok(decode_rates(&r.payload)?)
     }

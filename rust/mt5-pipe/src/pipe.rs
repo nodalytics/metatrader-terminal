@@ -18,16 +18,19 @@ use windows_sys::Win32::Storage::FileSystem::{
     CreateFileW, ReadFile, WriteFile, FILE_FLAG_OVERLAPPED, FILE_GENERIC_READ, FILE_GENERIC_WRITE,
     OPEN_EXISTING, SECURITY_IDENTIFICATION, SECURITY_SQOS_PRESENT,
 };
+use windows_sys::Win32::System::Pipes::WaitNamedPipeW;
 use windows_sys::Win32::System::Threading::{CreateEventW, WaitForSingleObject};
 use windows_sys::Win32::System::IO::{CancelIoEx, GetOverlappedResult, OVERLAPPED};
-use windows_sys::Win32::System::Pipes::WaitNamedPipeW;
 
 use crate::codec::is_terminal_pipe_name;
 
 const PIPE_DIR: &str = r"\\.\pipe\";
 
 fn wide(s: &str) -> Vec<u16> {
-    OsStr::new(s).encode_wide().chain(std::iter::once(0)).collect()
+    OsStr::new(s)
+        .encode_wide()
+        .chain(std::iter::once(0))
+        .collect()
 }
 
 /// Every terminal pipe currently published, as full `\\.\pipe\MT5.Terminal.*`
@@ -106,7 +109,11 @@ impl PipeTransport {
             unsafe { CloseHandle(handle) };
             return Err(err);
         }
-        Ok(Self { handle, event, timeout })
+        Ok(Self {
+            handle,
+            event,
+            timeout,
+        })
     }
 
     /// Drive one overlapped operation to completion, or give up on timeout.
@@ -151,7 +158,13 @@ impl Read for PipeTransport {
         let mut ov = self.overlapped();
         // SAFETY: buf is valid for len bytes; ov lives until finish returns.
         let started = unsafe {
-            ReadFile(self.handle, buf.as_mut_ptr(), len, std::ptr::null_mut(), &mut ov)
+            ReadFile(
+                self.handle,
+                buf.as_mut_ptr(),
+                len,
+                std::ptr::null_mut(),
+                &mut ov,
+            )
         };
         self.finish(started, &mut ov)
     }
@@ -163,7 +176,13 @@ impl Write for PipeTransport {
         let mut ov = self.overlapped();
         // SAFETY: buf is valid for len bytes; ov lives until finish returns.
         let started = unsafe {
-            WriteFile(self.handle, buf.as_ptr(), len, std::ptr::null_mut(), &mut ov)
+            WriteFile(
+                self.handle,
+                buf.as_ptr(),
+                len,
+                std::ptr::null_mut(),
+                &mut ov,
+            )
         };
         self.finish(started, &mut ov)
     }

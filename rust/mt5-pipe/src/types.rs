@@ -48,7 +48,9 @@ impl<'a> Cursor<'a> {
         if end > self.b.len() {
             return Err(CodecError::Truncated);
         }
-        let out: [u8; N] = self.b[self.at..end].try_into().map_err(|_| CodecError::Truncated)?;
+        let out: [u8; N] = self.b[self.at..end]
+            .try_into()
+            .map_err(|_| CodecError::Truncated)?;
         self.at = end;
         Ok(out)
     }
