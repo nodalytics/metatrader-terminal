@@ -51,9 +51,9 @@ jobs:
             module: mt5_mcp
     name: ${{ matrix.package }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
-      - uses: astral-sh/setup-uv@v5
+      - uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86 # v5
 
       # 3.12 because `nautilus-mt5` requires it: `nautilus_trader` 1.221's
       # backtest engine aborts on one bar and every release that fixes it is
@@ -80,7 +80,7 @@ jobs:
         if: matrix.package == 'mt5-mcp-server'
         run: test -x .probe/bin/mt5-mcp
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: ${{ matrix.package }}-dist
           path: dist/
@@ -92,8 +92,8 @@ jobs:
     runs-on: ubuntu-latest
     name: the workspace resolves
     steps:
-      - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v5
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86 # v5
       - run: uv python install 3.12
       # `--check` and nothing after it: a fallback that re-resolves would make
       # this job pass on a stale lock, which is the one thing it exists to fail

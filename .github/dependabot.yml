@@ -1,0 +1,13 @@
+version: 2
+
+# Pinning every action to a commit removes the moved-tag risk but freezes the
+# versions, so without this the pins quietly go stale and stop receiving
+# security patches. Dependabot rewrites the commit and the version comment
+# together, which is the half that makes pinning sustainable.
+updates:
+  - package-ecosystem: github-actions
+    directory: "/"
+    schedule:
+      interval: weekly
+    commit-message:
+      prefix: "ci"
