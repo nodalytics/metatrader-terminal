@@ -7,6 +7,10 @@ use std::io::{Read, Write};
 
 use crate::codec::{encode_request, read_response, Arg, CodecError, Response};
 use crate::constants::Timeframe;
+use crate::structs::{
+    decode_account_info, decode_deals, decode_orders, decode_positions, decode_terminal_info,
+    AccountInfo, TerminalInfo, TradeDeal, TradeOrder, TradePosition,
+};
 use crate::types::{decode_book, decode_rates, MqlBookInfo, MqlRates, MqlTick, RECORD_LEN};
 
 /// Command ids, as observed on the wire.
@@ -16,6 +20,11 @@ pub mod cmd {
     pub const SYMBOL_INFO_TICK: u32 = 172;
     pub const COPY_TICKS_FROM: u32 = 104;
     pub const COPY_TICKS_RANGE: u32 = 105;
+    pub const POSITIONS_GET: u32 = 121;
+    pub const ORDERS_GET: u32 = 131;
+    pub const HISTORY_DEALS: u32 = 151;
+    pub const TERMINAL_INFO: u32 = 180;
+    pub const ACCOUNT_INFO: u32 = 190;
     pub const MARKET_BOOK_ADD: u32 = 191;
     pub const MARKET_BOOK_RELEASE: u32 = 192;
     pub const MARKET_BOOK_GET: u32 = 193;
@@ -160,6 +169,39 @@ impl<T: Read + Write> Client<T> {
             });
         }
         Ok(MqlTick::from_bytes(&r.payload)?)
+    }
+
+    /// The account's state.
+    pub fn account_info(&mut self) -> Result<AccountInfo> {
+        let r = self.call(cmd::ACCOUNT_INFO, &[])?;
+        Ok(decode_account_info(&r.payload)?)
+    }
+
+    /// The terminal's own state, including its build.
+    pub fn terminal_info(&mut self) -> Result<TerminalInfo> {
+        let r = self.call(cmd::TERMINAL_INFO, &[])?;
+        Ok(decode_terminal_info(&r.payload)?)
+    }
+
+    /// Every pending order.
+    pub fn orders_get(&mut self) -> Result<Vec<TradeOrder>> {
+        let r = self.call(cmd::ORDERS_GET, &[])?;
+        Ok(decode_orders(&r.payload)?)
+    }
+
+    /// Every open position.
+    pub fn positions_get(&mut self) -> Result<Vec<TradePosition>> {
+        let r = self.call(cmd::POSITIONS_GET, &[])?;
+        Ok(decode_positions(&r.payload)?)
+    }
+
+    /// Deals between two instants, as seconds since the epoch.
+    ///
+    /// The argument shape is the one the package sends. A terminal that
+    /// disagrees answers with a non-success status rather than bad data.
+    pub fn history_deals(&mut self, from: i64, to: i64) -> Result<Vec<TradeDeal>> {
+        let r = self.call(cmd::HISTORY_DEALS, &[Arg::I64(from), Arg::I64(to)])?;
+        Ok(decode_deals(&r.payload)?)
     }
 
     /// Subscribe to a symbol's depth of market.

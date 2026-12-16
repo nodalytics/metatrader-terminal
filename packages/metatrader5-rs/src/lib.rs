@@ -9,6 +9,7 @@ pub mod codec;
 pub mod constants;
 pub mod naming;
 pub mod stream;
+pub mod structs;
 pub mod types;
 
 #[cfg(windows)]
