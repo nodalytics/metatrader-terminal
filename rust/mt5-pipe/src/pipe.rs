@@ -17,8 +17,9 @@ use windows_sys::Win32::Storage::FileSystem::{
 };
 use windows_sys::Win32::System::Pipes::WaitNamedPipeW;
 
+use crate::codec::is_terminal_pipe_name;
+
 const PIPE_DIR: &str = r"\\.\pipe\";
-const TERMINAL_PREFIX: &str = "MT5.Terminal.";
 
 fn wide(s: &str) -> Vec<u16> {
     OsStr::new(s).encode_wide().chain(std::iter::once(0)).collect()
@@ -33,7 +34,7 @@ pub fn find_terminal_pipes() -> io::Result<Vec<String>> {
     let mut found = Vec::new();
     for entry in std::fs::read_dir(PIPE_DIR)? {
         let name = entry?.file_name().to_string_lossy().into_owned();
-        if name.starts_with(TERMINAL_PREFIX) {
+        if is_terminal_pipe_name(&name) {
             found.push(format!("{PIPE_DIR}{name}"));
         }
     }

@@ -49,6 +49,8 @@ pub enum CodecError {
     Status(u32),
     /// A payload was shorter than the structure it claims to hold.
     Truncated,
+    /// A length prefix asked for more than any real frame needs.
+    TooLarge(usize),
     Io(std::io::Error),
 }
 
@@ -58,6 +60,7 @@ impl std::fmt::Display for CodecError {
             Self::Short => write!(f, "frame ended before its header was complete"),
             Self::Status(s) => write!(f, "terminal returned status {s}"),
             Self::Truncated => write!(f, "payload shorter than the structure it holds"),
+            Self::TooLarge(n) => write!(f, "frame claims {n} bytes, over the {MAX_FRAME_LEN} limit"),
             Self::Io(e) => write!(f, "io error: {e}"),
         }
     }
@@ -72,6 +75,25 @@ impl From<std::io::Error> for CodecError {
 }
 
 const SUCCESS: u32 = 1;
+
+/// The largest frame worth believing.
+///
+/// The venue caps a history request at 200,000 bars of 60 bytes, so a real
+/// reply stays well under this. The point is to refuse a corrupt or hostile
+/// length prefix before handing it to the allocator: in this process a crash
+/// takes the venue down with it.
+pub const MAX_FRAME_LEN: usize = 64 * 1024 * 1024;
+
+/// Whether a pipe name is a terminal's: the prefix and exactly 64 hex digits.
+///
+/// Anything local can publish a name beginning `MT5.Terminal.`; requiring the
+/// full shape means a squatter has to at least look like the real thing.
+pub fn is_terminal_pipe_name(name: &str) -> bool {
+    let Some(digest) = name.strip_prefix("MT5.Terminal.") else {
+        return false;
+    };
+    digest.len() == 64 && digest.chars().all(|c| c.is_ascii_hexdigit())
+}
 
 /// Decode a response body: `[u32 cmd][u32 status][payload]`.
 pub fn parse_response(body: &[u8]) -> Result<Response, CodecError> {
@@ -93,6 +115,9 @@ pub fn read_response<R: std::io::Read>(r: &mut R) -> Result<Response, CodecError
     let mut len_buf = [0u8; 4];
     read_exact_or_short(r, &mut len_buf)?;
     let len = u32::from_le_bytes(len_buf) as usize;
+    if len > MAX_FRAME_LEN {
+        return Err(CodecError::TooLarge(len));
+    }
     let mut body = vec![0u8; len];
     read_exact_or_short(r, &mut body)?;
     parse_response(&body)
