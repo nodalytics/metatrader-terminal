@@ -1,7 +1,8 @@
 use metatrader5::naming::{pipe_name_for_terminal, terminal_digest};
 
-/// The live terminal in the decode VM: this exact path published this exact
-/// pipe, and the digest was watched being computed.
+/// A real terminal at this path published a pipe with this exact digest, and
+/// the computation was observed producing it. The pair is the fixture: change
+/// either and the test stops proving anything.
 const EXE: &str = r"C:\Metatrader-5\terminal64.exe";
 const DIGEST: &str = "65A91B3383EF08271F71F9016EEB4FEC4839F67EA2C6CF66A3A702FB5329EDE7";
 

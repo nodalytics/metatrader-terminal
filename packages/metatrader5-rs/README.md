@@ -132,8 +132,8 @@ println!("{}", raw::TRADE_RETCODE_DONE);
 Client::connect_auto(timeout)?;
 
 // Or name the installation, which works whether or not it is running yet.
-Client::connect_to_terminal(r"C:\Metatrader-5\terminal64.exe", timeout)?;
-Client::launch(r"C:\Metatrader-5\terminal64.exe", timeout)?;
+Client::connect_to_terminal(r"C:\Program Files\MetaTrader 5\terminal64.exe", timeout)?;
+Client::launch(r"C:\Program Files\MetaTrader 5\terminal64.exe", timeout)?;
 
 // Or connect to a pipe name you already hold.
 Client::connect(r"\\.\pipe\MT5.Terminal.<64 hex>", timeout)?;

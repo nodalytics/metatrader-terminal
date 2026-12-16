@@ -108,8 +108,8 @@ fn constants_example() {
 fn connecting() -> Result<(), Box<dyn std::error::Error>> {
     let timeout = Duration::from_secs(5);
     let _ = Client::connect_auto(timeout)?;
-    let _ = Client::connect_to_terminal(r"C:\Metatrader-5\terminal64.exe", timeout)?;
-    let _ = Client::launch(r"C:\Metatrader-5\terminal64.exe", timeout)?;
+    let _ = Client::connect_to_terminal(r"C:\Program Files\MetaTrader 5\terminal64.exe", timeout)?;
+    let _ = Client::launch(r"C:\Program Files\MetaTrader 5\terminal64.exe", timeout)?;
     let _ = Client::connect(r"\\.\pipe\MT5.Terminal.0", timeout)?;
     Ok(())
 }
