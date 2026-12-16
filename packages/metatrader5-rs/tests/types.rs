@@ -1,7 +1,7 @@
 mod common;
 use common::unhex;
-use mt5_pipe::codec::CodecError;
-use mt5_pipe::types::{decode_rates, MqlTick};
+use metatrader5::codec::CodecError;
+use metatrader5::types::{decode_rates, MqlTick};
 
 const TICK: &str =
     "7481226b00000000cdafe600c11cf13f5ad3bce3141df13f00000000000000000000000000000000\

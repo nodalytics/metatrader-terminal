@@ -1,6 +1,6 @@
 mod common;
 use common::{unhex, OneByteAtATime};
-use mt5_pipe::codec::{parse_response, read_response, CodecError};
+use metatrader5::codec::{parse_response, read_response, CodecError};
 
 #[test]
 fn parses_the_handshake_reply() {
@@ -37,17 +37,17 @@ fn an_absurd_length_prefix_is_refused_before_allocating() {
 fn a_frame_at_the_limit_is_not_rejected_by_the_cap() {
     // The cap must sit above a full history reply (200,000 bars of 60 bytes),
     // so a header at the limit fails for a missing body, never for its size.
-    let header = (mt5_pipe::codec::MAX_FRAME_LEN as u32).to_le_bytes();
+    let header = (metatrader5::codec::MAX_FRAME_LEN as u32).to_le_bytes();
     let mut r = OneByteAtATime::new(&header);
     assert!(matches!(read_response(&mut r), Err(CodecError::Short)));
     // A compile-time floor: lowering the cap below a full history reply
     // would break real calls, and this refuses to build if someone does.
-    const { assert!(mt5_pipe::codec::MAX_FRAME_LEN > 200_000 * 60 + 12) };
+    const { assert!(metatrader5::codec::MAX_FRAME_LEN > 200_000 * 60 + 12) };
 }
 
 #[test]
 fn only_a_prefix_plus_64_hex_is_a_terminal_pipe() {
-    use mt5_pipe::codec::is_terminal_pipe_name;
+    use metatrader5::codec::is_terminal_pipe_name;
     let real = &format!("MT5.Terminal.{}", "0123456789abcdef".repeat(4));
     assert!(is_terminal_pipe_name(real));
     assert!(!is_terminal_pipe_name("MT5.Terminal.evil"));

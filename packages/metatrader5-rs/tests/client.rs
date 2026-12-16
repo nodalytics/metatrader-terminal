@@ -1,6 +1,6 @@
 mod common;
 use common::unhex;
-use mt5_pipe::client::{Client, ClientError};
+use metatrader5::client::{Client, ClientError};
 use std::io::{self, Read, Write};
 
 /// A transport that replays canned bytes, then fails, so a desynchronised

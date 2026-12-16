@@ -1,5 +1,5 @@
 [package]
-name = "mt5-pipe"
+name = "metatrader5"
 version = "0.1.0"
 edition = "2021"
 description = "A client for the MetaTrader 5 terminal's named-pipe protocol"
