@@ -279,3 +279,46 @@ fn login_accepts_the_right_password_and_refuses_a_wrong_one() {
     assert!(restored, "could not log back in after the control");
     assert_eq!(c.account_info().unwrap().login, account);
 }
+
+/// The four string buffers that no capture had ever filled.
+///
+/// `basis`, `category`, `formula` and `isin` were all empty in every payload
+/// seen while the layout was derived, so they were placed by packing alone. An
+/// equity fills two of them, which pins the other two by arithmetic: `basis`
+/// runs from the end of the f64 block to the start of `category`, and `formula`
+/// runs from the end of `exchange` to the start of `isin`, both with no slack.
+#[test]
+#[ignore = "needs a running MT5 terminal carrying equities"]
+fn an_equity_fills_the_string_buffers_that_were_placed_by_packing() {
+    let _guard = terminal();
+    let mut c = Client::connect_auto(Duration::from_secs(5)).unwrap();
+    c.handshake().unwrap();
+
+    let Ok(s) = c.symbol_info("AAL.OQ") else {
+        eprintln!("this venue carries no AAL.OQ; skipping");
+        return;
+    };
+
+    // An ISIN is twelve characters: two letters, nine alphanumerics, a check
+    // digit. Reading one at all means the offset and width are both right.
+    assert_eq!(s.isin.len(), 12, "isin was {:?}", s.isin);
+    assert!(
+        s.isin.chars().all(|ch| ch.is_ascii_alphanumeric()),
+        "isin was {:?}",
+        s.isin
+    );
+    assert!(!s.category.is_empty(), "category was empty");
+
+    // The neighbours that bracket the two fields no symbol here fills.
+    assert!(!s.exchange.is_empty(), "exchange brackets formula");
+    assert_eq!(s.name, "AAL.OQ");
+    assert!(s.path.contains("AAL.OQ"), "path was {:?}", s.path);
+
+    // A buffer read at the wrong offset picks up its neighbour's text, so
+    // these must not have bled into each other.
+    assert!(!s.category.contains(&s.isin), "category ran into isin");
+    assert!(
+        !s.description.contains(&s.isin),
+        "description ran into isin"
+    );
+}

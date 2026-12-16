@@ -13,7 +13,10 @@ use crate::structs::{
     decode_terminal_info, AccountInfo, SymbolInfo, TerminalInfo, TradeDeal, TradeOrder,
     TradePosition,
 };
-use crate::trade::{decode_trade_result, TradeRequest, TradeResult};
+use crate::trade::{
+    decode_trade_check_result, decode_trade_result, TradeCheckResult, TradeRequest, TradeResult,
+    TRADE_CHECK_RESULT_LEN,
+};
 use crate::types::{decode_book, decode_rates, MqlBookInfo, MqlRates, MqlTick, RECORD_LEN};
 
 /// How long to wait for the terminal to settle before trusting `connected`.
@@ -293,24 +296,16 @@ impl<T: Read + Write> Client<T> {
     /// Returns the terminal's return code and its comment. The rest of
     /// `MqlTradeCheckResult` carries margin figures whose layout is not
     /// decoded, so it is not surfaced rather than guessed at.
-    pub fn order_check(&mut self, req: &TradeRequest) -> Result<(u32, String)> {
+    pub fn order_check(&mut self, req: &TradeRequest) -> Result<TradeCheckResult> {
         let r = self.call(cmd::ORDER_CHECK, &[Arg::Raw(&req.encode())])?;
-        if r.payload.len() < 116 {
-            return Err(ClientError::PayloadSize {
+        decode_trade_check_result(&r.payload).map_err(|e| match e {
+            CodecError::Truncated => ClientError::PayloadSize {
                 cmd: cmd::ORDER_CHECK,
-                expected: 116,
+                expected: TRADE_CHECK_RESULT_LEN,
                 got: r.payload.len(),
-            });
-        }
-        let retcode = u32::from_le_bytes(r.payload[0..4].try_into().unwrap());
-        let units: Vec<u16> = r.payload[52..116]
-            .as_chunks::<2>()
-            .0
-            .iter()
-            .map(|&c| u16::from_le_bytes(c))
-            .take_while(|&u| u != 0)
-            .collect();
-        Ok((retcode, String::from_utf16_lossy(&units)))
+            },
+            other => ClientError::Codec(other),
+        })
     }
 
     /// Everything the terminal knows about a symbol.

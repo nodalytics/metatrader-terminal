@@ -22,7 +22,7 @@ pub const ORDER_RECORD_LEN: usize = 340;
 pub const POSITION_RECORD_LEN: usize = 320;
 pub const DEAL_RECORD_LEN: usize = 300;
 
-fn u32_at(b: &[u8], off: usize) -> Result<u32> {
+pub(crate) fn u32_at(b: &[u8], off: usize) -> Result<u32> {
     b.get(off..off + 4)
         .map(|s| u32::from_le_bytes(s.try_into().unwrap()))
         .ok_or(CodecError::Truncated)
@@ -40,7 +40,7 @@ fn u64_at(b: &[u8], off: usize) -> Result<u64> {
         .ok_or(CodecError::Truncated)
 }
 
-fn f64_at(b: &[u8], off: usize) -> Result<f64> {
+pub(crate) fn f64_at(b: &[u8], off: usize) -> Result<f64> {
     b.get(off..off + 8)
         .map(|s| f64::from_le_bytes(s.try_into().unwrap()))
         .ok_or(CodecError::Truncated)
