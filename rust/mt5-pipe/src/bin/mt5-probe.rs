@@ -13,19 +13,28 @@ fn main() {
     use mt5_pipe::pipe::find_terminal_pipes;
     use std::time::Duration;
 
-    let pipes = match find_terminal_pipes() {
-        Ok(p) => p,
-        Err(e) => {
-            eprintln!("could not list pipes: {e}");
-            std::process::exit(1);
+    // An explicit name is how this works under Wine, where the pipe
+    // directory cannot be listed even though the pipe itself is live.
+    let explicit = std::env::args().nth(1);
+
+    match find_terminal_pipes() {
+        Ok(pipes) => {
+            println!("enumeration found {} terminal pipe(s)", pipes.len());
+            for p in &pipes {
+                println!("  {p}");
+            }
         }
-    };
-    println!("terminal pipes found: {}", pipes.len());
-    for p in &pipes {
-        println!("  {p}");
+        Err(e) => println!("enumeration failed: {e}"),
     }
 
-    let mut client = match Client::connect_auto(Duration::from_secs(5)) {
+    let connect = match &explicit {
+        Some(name) => {
+            println!("connecting to the name given on the command line");
+            Client::connect(name, Duration::from_secs(5))
+        }
+        None => Client::connect_auto(Duration::from_secs(5)),
+    };
+    let mut client = match connect {
         Ok(c) => c,
         Err(e) => {
             eprintln!("connect failed: {e}");
@@ -43,6 +52,9 @@ fn main() {
 
     match client.symbol_info_tick("EURUSD") {
         Ok(t) => println!("EURUSD  bid {}  ask {}  time {}", t.bid, t.ask, t.time),
-        Err(e) => eprintln!("tick failed: {e}"),
+        Err(e) => {
+            eprintln!("tick failed: {e}");
+            std::process::exit(1);
+        }
     }
 }

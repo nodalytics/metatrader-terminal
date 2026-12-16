@@ -31,14 +31,19 @@ fn an_absurd_length_prefix_is_refused_before_allocating() {
 }
 
 #[test]
-fn a_frame_at_the_limit_is_still_accepted() {
-    assert!(mt5_pipe::codec::MAX_FRAME_LEN >= 200_000 * 60 + 12);
+fn a_frame_at_the_limit_is_not_rejected_by_the_cap() {
+    // The cap must sit above a full history reply (200,000 bars of 60 bytes),
+    // so a header at the limit fails for a missing body, never for its size.
+    let header = (mt5_pipe::codec::MAX_FRAME_LEN as u32).to_le_bytes();
+    let mut r = OneByteAtATime::new(&header);
+    assert!(matches!(read_response(&mut r), Err(CodecError::Short)));
+    assert!(mt5_pipe::codec::MAX_FRAME_LEN > 200_000 * 60 + 12);
 }
 
 #[test]
 fn only_a_prefix_plus_64_hex_is_a_terminal_pipe() {
     use mt5_pipe::codec::is_terminal_pipe_name;
-    let real = "MT5.Terminal.65A91B3383EF08271F71F9016EEB4FEC4839F67EA2C6CF66A3A702FB5329EDE7";
+    let real = &format!("MT5.Terminal.{}", "0123456789abcdef".repeat(4));
     assert!(is_terminal_pipe_name(real));
     assert!(!is_terminal_pipe_name("MT5.Terminal.evil"));
     assert!(!is_terminal_pipe_name("MT5.Terminal."));

@@ -111,7 +111,8 @@ pub fn decode_rates(payload: &[u8]) -> Result<Vec<MqlRates>, CodecError> {
     }
     let count = u32::from_le_bytes(payload[0..4].try_into().unwrap()) as usize;
     let body = &payload[4..];
-    if body.len() < count * RECORD_LEN {
+    let needed = count.checked_mul(RECORD_LEN).ok_or(CodecError::Truncated)?;
+    if body.len() < needed {
         return Err(CodecError::Truncated);
     }
     (0..count)
