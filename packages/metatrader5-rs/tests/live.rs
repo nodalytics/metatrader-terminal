@@ -180,8 +180,23 @@ fn an_order_round_trip_executes_and_closes() {
     let mut req = TradeRequest::market("EURUSD", OrderType::Buy, volume, tick.ask);
     req.magic = PROBE_MAGIC;
     req.comment = "rust round trip".into();
-    let (code, msg) = c.order_check(&req).unwrap();
-    assert_eq!(code, 0, "order_check refused the request: {msg}");
+    let chk = c.order_check(&req).unwrap();
+    assert!(
+        chk.is_valid(),
+        "order_check refused the request: {} {}",
+        chk.retcode,
+        chk.comment
+    );
+    // The margin figures are a projection of the state this trade would leave,
+    // so free margin must fall short of the balance by the margin it takes.
+    assert!(chk.margin > 0.0, "a market order requires margin");
+    assert!(
+        (chk.margin_free - (chk.balance - chk.margin)).abs() < 0.01,
+        "margin_free {} should be balance {} less margin {}",
+        chk.margin_free,
+        chk.balance,
+        chk.margin
+    );
 
     let sent = c.order_send(&req).unwrap();
     assert!(
