@@ -1,7 +1,7 @@
 # metatrader5-rs
 
 A Rust client for the MetaTrader 5 terminal. It speaks the terminal's
-named-pipe protocol directly — no Python, no `MetaTrader5` package, no NumPy.
+named-pipe protocol directly: no Python, no `MetaTrader5` package, no NumPy.
 
 ```rust
 use metatrader5::client::Client;
@@ -22,10 +22,6 @@ let account = mt5.account_info()?;
 println!("{} {}", account.balance, account.currency);
 ```
 
-The protocol itself, how it was decoded, and the evidence for what is proven
-are documented in `research/specs/2026-12-16-mt5-core-pyd-protocol.md` of the
-research repository, not here.
-
 ## What it covers
 
 | Area | |
@@ -36,6 +32,98 @@ research repository, not here.
 | Session | `connect_auto`, `connect_to_terminal`, `launch`, `login` |
 | Market depth | `market_book_add`, `market_book_release`, `market_book_get` |
 | Constants | The terminal's 223 constants, as 8 enums plus `constants::raw` |
+
+## Using it
+
+**Quotes and bars.** Ticks come in milliseconds, which is worth repeating
+because seconds are the natural guess and asking from 1970 makes the terminal
+stop answering.
+
+```rust
+let tick = mt5.symbol_info_tick("EURUSD")?;
+
+let now_msc = tick.time_msc;
+let recent = mt5.copy_ticks_from("EURUSD", now_msc - 60_000, 1000)?;
+let window = mt5.copy_ticks_range("EURUSD", now_msc - 3_600_000, now_msc)?;
+
+let bars = mt5.copy_rates_from_pos("EURUSD", Timeframe::H1, 0, 24)?;
+for b in &bars {
+    println!("{} o{} h{} l{} c{}", b.time, b.open, b.high, b.low, b.close);
+}
+```
+
+**Streaming.** The terminal pushes nothing, so a stream is a poll that
+de-duplicates. `TickStream` keeps the ticks already seen at the cursor's
+millisecond, so a tick is neither repeated nor skipped when several share one
+timestamp.
+
+```rust
+use metatrader5::stream::TickStream;
+
+// The cursor is where to resume from, in milliseconds.
+let start = mt5.symbol_info_tick("EURUSD")?.time_msc;
+let mut stream = TickStream::new(mt5, "EURUSD", start);
+loop {
+    for tick in stream.poll()? {
+        println!("{} {} / {}", tick.time_msc, tick.bid, tick.ask);
+    }
+}
+```
+
+**Structures.**
+
+```rust
+let account = mt5.account_info()?;
+println!("{} {} at 1:{}", account.balance, account.currency, account.leverage);
+
+let term = mt5.terminal_info()?;
+println!("build {} connected={}", term.build, term.connected);
+
+let sym = mt5.symbol_info("EURUSD")?;
+println!("{} digits, point {}, spread {}", sym.digits, sym.point, sym.spread);
+println!("volume {} to {} step {}", sym.volume_min, sym.volume_max, sym.volume_step);
+
+for p in mt5.positions_get()? {
+    println!("{} {} @ {} -> {}", p.symbol, p.volume, p.price_open, p.profit);
+}
+for o in mt5.orders_get()? {
+    println!("order {} on {} at {}", o.ticket, o.symbol, o.price_open);
+}
+
+let now = std::time::SystemTime::now()
+    .duration_since(std::time::UNIX_EPOCH)?
+    .as_secs() as i64;
+for d in mt5.history_deals(now - 86_400, now)? {
+    println!("deal {} {} {} profit {}", d.ticket, d.symbol, d.volume, d.profit);
+}
+```
+
+**Market depth.** A venue that publishes no book refuses the subscription,
+which is a `false` rather than an error — so check it instead of assuming.
+
+```rust
+if mt5.market_book_add("EURUSD")? {
+    for level in mt5.market_book_get("EURUSD")? {
+        println!("{:?} {} x {}", level.book_type, level.price, level.volume);
+    }
+    mt5.market_book_release("EURUSD")?;
+} else {
+    println!("this venue publishes no book");
+}
+```
+
+**Constants.** The enums carry values a caller would not guess — `H1` is
+`1 | 0x4000`, not 60. Anything without an enum lives in `constants::raw`.
+
+```rust
+use metatrader5::constants::{raw, OrderFilling, OrderType, Timeframe, TradeAction};
+
+assert_eq!(Timeframe::H1.as_u32(), 16385);
+assert_eq!(Timeframe::from_u32(16385), Some(Timeframe::H1));
+
+let _ = (TradeAction::Deal, OrderType::Buy, OrderFilling::Fok);
+println!("{}", raw::TRADE_RETCODE_DONE);
+```
 
 ## Connecting
 
