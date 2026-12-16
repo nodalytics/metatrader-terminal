@@ -20,6 +20,11 @@ use windows_sys::Win32::System::Threading::{
 
 use crate::naming::pipe_name_for_terminal;
 
+use windows_sys::Win32::Security::{
+    EqualSid, GetTokenInformation, TokenUser, TOKEN_QUERY, TOKEN_USER,
+};
+use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
+
 /// The terminal's executable, as it appears in the process list.
 const IMAGE: &str = "terminal64.exe";
 
@@ -96,4 +101,72 @@ pub fn find_running_terminals() -> io::Result<Vec<Terminal>> {
 
     found.sort_by(|a, b| a.exe_path.cmp(&b.exe_path));
     Ok(found)
+}
+
+/// The SID of the user a process runs as, as raw token bytes.
+///
+/// `None` where the token cannot be read, which includes a process running at
+/// a higher integrity level. A caller treats that as a refusal, never as a
+/// pass: failing open here would defeat the whole check.
+fn token_user(process: HANDLE) -> Option<Vec<u8>> {
+    let mut token: HANDLE = std::ptr::null_mut();
+    // SAFETY: `process` is a live handle; token is a valid out-param.
+    if unsafe { OpenProcessToken(process, TOKEN_QUERY, &mut token) } == 0 {
+        return None;
+    }
+    let mut needed: u32 = 0;
+    // SAFETY: a null buffer with zero length is the documented way to ask for
+    // the required size; it sets `needed` and fails.
+    unsafe { GetTokenInformation(token, TokenUser, std::ptr::null_mut(), 0, &mut needed) };
+    if needed == 0 {
+        // SAFETY: token came from OpenProcessToken above.
+        unsafe { CloseHandle(token) };
+        return None;
+    }
+    let mut buf = vec![0u8; needed as usize];
+    // SAFETY: buf is valid for `needed` bytes, which is what the call asked for.
+    let ok = unsafe {
+        GetTokenInformation(
+            token,
+            TokenUser,
+            buf.as_mut_ptr().cast(),
+            needed,
+            &mut needed,
+        )
+    };
+    // SAFETY: token is live and closed exactly once.
+    unsafe { CloseHandle(token) };
+    if ok == 0 {
+        return None;
+    }
+    Some(buf)
+}
+
+/// Whether `pid` runs as the same user as this process.
+///
+/// Comparing a server's image path proves only that it runs that binary. Two
+/// users on one machine can each run the same installation, and because the
+/// pipe name is a digest of the path, both publish the *same* name — so a
+/// path match alone would happily send credentials into another user's
+/// terminal session.
+pub(crate) fn runs_as_same_user(pid: u32) -> bool {
+    // SAFETY: a failed open returns null, checked before use.
+    let h = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) };
+    if h.is_null() {
+        return false;
+    }
+    let theirs = token_user(h);
+    // SAFETY: h came from OpenProcess and is closed once.
+    unsafe { CloseHandle(h) };
+    // SAFETY: a pseudo-handle to our own process needs no close.
+    let ours = token_user(unsafe { GetCurrentProcess() });
+    match (theirs, ours) {
+        (Some(a), Some(b)) => {
+            let sid_a = unsafe { (*(a.as_ptr() as *const TOKEN_USER)).User.Sid };
+            let sid_b = unsafe { (*(b.as_ptr() as *const TOKEN_USER)).User.Sid };
+            // SAFETY: both SIDs point into buffers still owned by a and b.
+            unsafe { EqualSid(sid_a, sid_b) != 0 }
+        }
+        _ => false,
+    }
 }

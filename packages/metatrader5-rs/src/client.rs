@@ -365,7 +365,11 @@ mod windows_impl {
             let running = crate::terminals::find_running_terminals()
                 .map_err(ClientError::EnumerationUnavailable)?;
             match running.len() {
-                1 => return Self::connect_to_terminal(&running[0].exe_path, timeout),
+                // Deliberately NOT connect_to_terminal: verifying a
+                // discovered path against itself is circular, and would mark
+                // anything named terminal64.exe as verified. A caller that
+                // intends to send credentials passes the path it trusts.
+                1 => return Self::connect(&running[0].pipe_name, timeout),
                 n if n > 1 => return Err(ClientError::Discovery(n)),
                 _ => {}
             }
@@ -437,7 +441,7 @@ mod windows_impl {
                 .map_err(ClientError::Io)?;
             let actual = crate::terminals::image_path(pid)
                 .unwrap_or_else(|| format!("pid {pid}, image unreadable"));
-            if actual.eq_ignore_ascii_case(exe_path) {
+            if actual.eq_ignore_ascii_case(exe_path) && crate::terminals::runs_as_same_user(pid) {
                 self.verified_exe = Some(actual);
                 Ok(())
             } else {
