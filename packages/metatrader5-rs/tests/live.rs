@@ -3,6 +3,7 @@
 //! Run with: cargo test --test live -- --ignored
 
 use metatrader5::client::Client;
+use metatrader5::constants::Timeframe;
 use metatrader5::pipe::find_terminal_pipes;
 use std::sync::{Mutex, MutexGuard, OnceLock};
 use std::time::Duration;
@@ -51,7 +52,9 @@ fn live_rates_are_consecutive() {
     let _guard = terminal();
     let mut c = Client::connect_auto(Duration::from_secs(5)).unwrap();
     c.handshake().unwrap();
-    let bars = c.copy_rates_from_pos("EURUSD", 1, 0, 3).unwrap();
+    let bars = c
+        .copy_rates_from_pos("EURUSD", Timeframe::M1, 0, 3)
+        .unwrap();
     assert_eq!(bars.len(), 3);
     for pair in bars.windows(2) {
         let gap = pair[1].time - pair[0].time;

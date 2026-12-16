@@ -17,6 +17,18 @@ fn main() {
     // directory cannot be listed even though the pipe itself is live.
     let explicit = std::env::args().nth(1);
 
+    // Process discovery: the only kind that works inside a Wine prefix.
+    match metatrader5::terminals::find_running_terminals() {
+        Ok(ts) => {
+            println!("process discovery found {} terminal(s)", ts.len());
+            for t in &ts {
+                println!("  pid {} at {}", t.pid, t.exe_path);
+                println!("    -> {}", t.pipe_name);
+            }
+        }
+        Err(e) => println!("process discovery failed: {e}"),
+    }
+
     match find_terminal_pipes() {
         Ok(pipes) => {
             println!("enumeration found {} terminal pipe(s)", pipes.len());
