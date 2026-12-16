@@ -1,3 +1,5 @@
+#![allow(dead_code)] // each test binary uses only part of these helpers
+
 use std::io::Read;
 
 pub fn hex(bytes: &[u8]) -> String {
