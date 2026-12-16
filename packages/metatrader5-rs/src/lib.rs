@@ -6,8 +6,13 @@
 
 pub mod client;
 pub mod codec;
+pub mod constants;
+pub mod naming;
 pub mod stream;
 pub mod types;
 
 #[cfg(windows)]
 pub mod pipe;
+
+#[cfg(windows)]
+pub mod terminals;

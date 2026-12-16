@@ -6,6 +6,7 @@
 use std::io::{Read, Write};
 
 use crate::codec::{encode_request, read_response, Arg, CodecError, Response};
+use crate::constants::Timeframe;
 use crate::types::{decode_book, decode_rates, MqlBookInfo, MqlRates, MqlTick, RECORD_LEN};
 
 /// Command ids, as observed on the wire.
@@ -228,7 +229,7 @@ impl<T: Read + Write> Client<T> {
     pub fn copy_rates_from_pos(
         &mut self,
         symbol: &str,
-        timeframe: u32,
+        timeframe: Timeframe,
         start_pos: u32,
         count: u32,
     ) -> Result<Vec<MqlRates>> {
@@ -236,7 +237,7 @@ impl<T: Read + Write> Client<T> {
             cmd::COPY_RATES_FROM_POS,
             &[
                 Arg::Str(symbol),
-                Arg::U32(timeframe),
+                Arg::U32(timeframe.as_u32()),
                 Arg::U32(start_pos),
                 Arg::U32(count),
             ],
@@ -258,6 +259,17 @@ mod windows_impl {
         /// there fails outright, so use [`Client::connect`] with a name. The
         /// error says which case it is.
         pub fn connect_auto(timeout: Duration) -> Result<Self> {
+            // Processes first: this is the only discovery that works inside a
+            // Wine prefix, where the pipe namespace cannot be listed.
+            let running = crate::terminals::find_running_terminals()
+                .map_err(ClientError::EnumerationUnavailable)?;
+            match running.len() {
+                1 => return Self::connect(&running[0].pipe_name, timeout),
+                n if n > 1 => return Err(ClientError::Discovery(n)),
+                _ => {}
+            }
+            // Nothing in the process list: fall back to the pipe namespace, in
+            // case a terminal is running as another user.
             let pipes = find_terminal_pipes().map_err(ClientError::EnumerationUnavailable)?;
             match pipes.len() {
                 1 => Self::connect(&pipes[0], timeout),
@@ -268,6 +280,16 @@ mod windows_impl {
         /// Connect to a named pipe.
         pub fn connect(name: &str, timeout: Duration) -> Result<Self> {
             Ok(Self::with_transport(PipeTransport::connect(name, timeout)?))
+        }
+
+        /// Connect to the terminal installed at `exe_path`.
+        ///
+        /// Derives the pipe name instead of looking for it, which is the only
+        /// way that works inside a Wine prefix: the pipe namespace cannot be
+        /// listed there at all. `exe_path` is the Windows-side path to
+        /// `terminal64.exe`, extension included.
+        pub fn connect_to_terminal(exe_path: &str, timeout: Duration) -> Result<Self> {
+            Self::connect(&crate::naming::pipe_name_for_terminal(exe_path), timeout)
         }
     }
 }
