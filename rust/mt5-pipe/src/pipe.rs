@@ -13,6 +13,7 @@ use std::time::Duration;
 use windows_sys::Win32::Foundation::{CloseHandle, HANDLE, INVALID_HANDLE_VALUE};
 use windows_sys::Win32::Storage::FileSystem::{
     CreateFileW, ReadFile, WriteFile, FILE_GENERIC_READ, FILE_GENERIC_WRITE, OPEN_EXISTING,
+    SECURITY_IDENTIFICATION, SECURITY_SQOS_PRESENT,
 };
 use windows_sys::Win32::System::Pipes::WaitNamedPipeW;
 
@@ -66,7 +67,11 @@ impl PipeTransport {
                 0,
                 std::ptr::null(),
                 OPEN_EXISTING,
-                0,
+                // Cap what a pipe server may do with our identity. Without
+                // this a server on the other end can impersonate the
+                // connecting client, and we do not own this pipe - anything
+                // local could have published the name before the terminal did.
+                SECURITY_SQOS_PRESENT | SECURITY_IDENTIFICATION,
                 std::ptr::null_mut(),
             )
         };
