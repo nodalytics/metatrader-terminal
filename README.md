@@ -15,25 +15,35 @@ This repository packages everything needed to run a reliable MT5 instance on a L
 For what runs where, how a request reaches the terminal, and why Wine is
 in the picture at all, see **[Architecture](docs/architecture.md)**.
 
-## ⚠️ The terminal build ceiling
+## ⚠️ An IPC timeout means no broker connection
 
-**The terminal must stay at or below build ~6230.** `MetaTrader5==5.0.6231`
-(`MT5/assets/requirements.txt`) is not a conservative pin — it is the newest
-release that exists, and it pairs with that build. A terminal past it shares no
-working protocol with its own Python API.
+**`initialize()` returning `(-10005, 'IPC timeout')` is a connection fault, not
+a version fault.** Measured 2026-12-16: terminal build **6411** with
+`MetaTrader5==5.0.6231` (`MT5/assets/requirements.txt`) returns
+`initialize: True (1, 'Success')`, `connected True`, `trade_allowed True`. The
+same pair timed out for three days while the terminal had no broker.
 
-The failure looks like anything but a version problem. On 2026-12-15 a terminal
-on build **6411** was logged in (`6258778 - Deriv-Demo - Netting - EURUSD,H1`
-in its title bar), fully rendered, and serving a VNC desktop — while every call
-returned `(-10005, 'IPC timeout')`. No readiness marker is written, so the API
-never starts, and Docker still publishes port 8000 with nothing behind it: every
-client gets a timeout rather than a reason.
+What breaks it is **a wineprefix that does not know the broker's server**. A
+generic MetaQuotes installer registers only `MetaQuotes Ltd.`, so the `Server=`
+name in `login.ini` resolves to nothing — and the terminal then *attempts
+nothing and logs nothing*. No connect line, no `authorization failed`, just a
+journal that stops after startup. Meanwhile the terminal looks healthy: logged
+in by title bar, fully rendered, serving VNC, charts drawn from whatever history
+was cached. `servers.dat` is encrypted and cannot be grepped; the tell is that
+**no file under `Config/` contains the broker's name**.
 
-Nothing stops the terminal updating itself into that state. `LiveUpdateMode=2`
-does not hold, and MetaQuotes publishes no versioned installer, so the binary
-pin in `run-mt5.sh` is the only defence — and **a fresh wineprefix has no pin**,
-installs latest, and updates straight past the ceiling. See
-[Architecture](docs/architecture.md) for the pin's state machine.
+**Only the GUI can fix it.** The built-in MCP server's tools cover orders,
+positions, account and history, but include no login, connect or broker call.
+Over VNC: *File → Open an Account*, type the company, press **Find your
+company**, and select the right legal entity — several may share a brand, and
+only the one that owns your server works. The terminal registers the server and
+connects on the spot (`terminal synchronized with ...`, `trading has been
+enabled`). Then `supervisorctl start auto-login` writes the readiness marker and
+the API binds.
+
+**Deleting the wineprefix volume destroys that registration**, and it cannot be
+restored from the image — budget a GUI session after any prefix loss, or back up
+`Config/servers.dat` and `Config/accounts.dat` outside the volume.
 
 **When the API does not answer, run this first:**
 
@@ -44,8 +54,8 @@ docker exec <container> bash /root/terminal_state.sh
 It reports the process (via `pgrep -f`: `ps -eo comm` does not list Wine's
 Windows processes, so a running terminal reads as absent), the window inventory
 against the root's size, established sockets, the journal tail, and the
-build/package pair with a verdict. An `IPC timeout` alone cannot tell a dead
-terminal from a wedged, unrendered or too-new one, and those want opposite fixes.
+build/package pair. An `IPC timeout` alone cannot tell a dead terminal from a
+wedged, unrendered or disconnected one, and those want opposite fixes.
 
 ## 📁 Repository Structure
 
