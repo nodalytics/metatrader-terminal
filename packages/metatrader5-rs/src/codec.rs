@@ -8,6 +8,9 @@
 pub enum Arg<'a> {
     U32(u32),
     I64(i64),
+    F64(f64),
+    /// A single byte, as `symbol_select`'s enable flag is sent.
+    U8(u8),
     Str(&'a str),
     /// A pre-encoded structure, copied in as-is.
     ///
@@ -24,6 +27,8 @@ pub fn encode_request(cmd: u32, args: &[Arg]) -> Vec<u8> {
         match arg {
             Arg::U32(v) => payload.extend_from_slice(&v.to_le_bytes()),
             Arg::I64(v) => payload.extend_from_slice(&v.to_le_bytes()),
+            Arg::F64(v) => payload.extend_from_slice(&v.to_le_bytes()),
+            Arg::U8(v) => payload.push(*v),
             Arg::Raw(b) => payload.extend_from_slice(b),
             Arg::Str(s) => {
                 let units: Vec<u16> = s.encode_utf16().collect();

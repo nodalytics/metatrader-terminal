@@ -113,3 +113,22 @@ fn connecting() -> Result<(), Box<dyn std::error::Error>> {
     let _ = Client::connect(r"\\.\pipe\MT5.Terminal.0", timeout)?;
     Ok(())
 }
+
+fn counts_calculations_and_history() -> Result<(), Box<dyn std::error::Error>> {
+    let mut mt5 = Client::connect_auto(Duration::from_secs(5))?;
+    mt5.handshake()?;
+    let tick = mt5.symbol_info_tick("EURUSD")?;
+
+    let _open = mt5.positions_total()?;
+    let _symbols = mt5.symbols_total()?;
+
+    let now = tick.time;
+    let month = now - 30 * 24 * 3600;
+    let _past_orders = mt5.history_orders_get(month, now)?;
+    let _deals = mt5.history_deals(month, now)?;
+
+    let _margin = mt5.order_calc_margin(OrderType::Buy, "EURUSD", 0.10, tick.ask)?;
+    let _profit =
+        mt5.order_calc_profit(OrderType::Buy, "EURUSD", 0.10, tick.ask, tick.ask + 0.0010)?;
+    Ok(())
+}

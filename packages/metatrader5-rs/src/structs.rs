@@ -596,3 +596,15 @@ pub fn decode_symbol_info(p: &[u8]) -> Result<SymbolInfo> {
         name: str_at(p, 2929, 64)?,
     })
 }
+
+/// Decode a `symbols_get` reply: a count, then one `SymbolInfo` per symbol.
+///
+/// This is the largest reply the protocol sends - 730 symbols at 2,993 bytes
+/// each is over two megabytes - so prefer `symbols_total` when only the count
+/// is wanted.
+pub fn decode_symbols(p: &[u8]) -> Result<Vec<SymbolInfo>> {
+    records(p, SYMBOL_INFO_LEN)?
+        .into_iter()
+        .map(decode_symbol_info)
+        .collect()
+}
