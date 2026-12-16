@@ -52,20 +52,23 @@ fi
 est=$( (ss -tn 2>/dev/null || netstat -tn 2>/dev/null) | grep -ci estab)
 echo "  broker: ${est:-0} established TCP connection(s)"
 
-# The pair that decides whether IPC can work at all. The python package tops out
-# at 5.0.6231 and pairs with terminal build ~6230; LiveUpdate will happily carry
-# the terminal to 6411, and the two then share no working protocol - initialize()
-# returns (-10005, 'IPC timeout') from a terminal that is logged in and healthy.
+# An IPC timeout is a connection fault, not a version fault: build 6411 and
+# package 5.0.6231 talk fine once the terminal has a broker. A prefix that never
+# registered the broker's server attempts nothing and logs nothing, so the
+# journal's sync line is what separates "no broker" from "wedged".
 build=$(ls -t "$MT5_LOG_DIR"/*.log 2>/dev/null | head -1 | xargs -r -I{} sh -c \
     'iconv -f UTF-16LE -t UTF-8 "{}" 2>/dev/null | grep -oE "build [0-9]+ started" | tail -1' |
     grep -oE '[0-9]+')
 pkg=$(timeout 90 wine python -c 'import MetaTrader5 as m; print(m.__version__)' 2>/dev/null |
     tr -d '\r' | tail -1)
 echo "  versions: terminal build ${build:-?}, python package ${pkg:-?}"
-case "${build:-0}" in ''|*[!0-9]*) ;; *)
-    [ "$build" -gt 6230 ] && echo "  verdict: terminal build $build is past the python package's ceiling - IPC cannot connect; pin the terminal and stop LiveUpdate"
-    ;;
-esac
+synced=$(ls -t "$MT5_LOG_DIR"/*.log 2>/dev/null | head -1 | xargs -r -I{} sh -c \
+    'iconv -f UTF-16LE -t UTF-8 "{}" 2>/dev/null | grep -ci "synchronized with"')
+if [ "${synced:-0}" -eq 0 ]; then
+    echo "  verdict: no broker sync in the journal - this prefix probably has no server registered."
+    echo "           Register it in the GUI over VNC: File > Open an Account, find the company,"
+    echo "           pick the entity that owns your server. Only the GUI can do this."
+fi
 
 journal=$(ls -t "$MT5_LOG_DIR"/*.log 2>/dev/null | head -1)
 if [ -n "$journal" ]; then
