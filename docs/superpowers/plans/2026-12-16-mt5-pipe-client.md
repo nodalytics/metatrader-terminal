@@ -34,7 +34,7 @@ the codec. Target `x86_64-pc-windows-gnu`.
   concurrent.
 - All integers on the wire are **little-endian**.
 - A string argument's count is **characters, not bytes**.
-- Tests share three helpers in `rust/mt5-pipe/tests/common/mod.rs`: `hex(&[u8])
+- Tests share three helpers in `packages/mt5-pipe/tests/common/mod.rs`: `hex(&[u8])
   -> String`, `unhex(&str) -> Vec<u8>`, and `OneByteAtATime`, a `Read` that
   yields a single byte per call. Task 1 creates them.
 
@@ -59,8 +59,8 @@ Failure modes the spec implies that no happy-path test would catch:
 ### Task 1: Request encoding
 
 **Files:**
-- Create: `rust/mt5-pipe/Cargo.toml`, `rust/mt5-pipe/src/lib.rs`, `rust/mt5-pipe/src/codec.rs`
-- Test: `rust/mt5-pipe/tests/encode.rs`
+- Create: `packages/mt5-pipe/Cargo.toml`, `packages/mt5-pipe/src/lib.rs`, `packages/mt5-pipe/src/codec.rs`
+- Test: `packages/mt5-pipe/tests/encode.rs`
 
 **Interfaces:**
 - Produces: `pub enum Arg<'a> { U32(u32), Str(&'a str) }` and
@@ -113,7 +113,7 @@ Expected: PASS (4 tests)
 - [ ] **Step 5: Commit**
 
 ```bash
-git add rust/mt5-pipe
+git add packages/mt5-pipe
 git commit -m "feat: encode pipe requests"
 ```
 
@@ -122,8 +122,8 @@ git commit -m "feat: encode pipe requests"
 ### Task 2: Response framing and parsing
 
 **Files:**
-- Modify: `rust/mt5-pipe/src/codec.rs`
-- Test: `rust/mt5-pipe/tests/decode.rs`
+- Modify: `packages/mt5-pipe/src/codec.rs`
+- Test: `packages/mt5-pipe/tests/decode.rs`
 
 **Interfaces:**
 - Consumes: Task 1's module.
@@ -175,7 +175,7 @@ Expected: PASS (3 tests)
 - [ ] **Step 5: Commit**
 
 ```bash
-git add rust/mt5-pipe
+git add packages/mt5-pipe
 git commit -m "feat: parse pipe responses, looping on short reads"
 ```
 
@@ -184,8 +184,8 @@ git commit -m "feat: parse pipe responses, looping on short reads"
 ### Task 3: MqlTick and MqlRates
 
 **Files:**
-- Create: `rust/mt5-pipe/src/types.rs`
-- Test: `rust/mt5-pipe/tests/types.rs`
+- Create: `packages/mt5-pipe/src/types.rs`
+- Test: `packages/mt5-pipe/tests/types.rs`
 
 **Interfaces:**
 - Produces: `pub struct MqlTick { time: i64, bid: f64, ask: f64, last: f64, volume: u64, time_msc: i64, flags: u32, volume_real: f64 }`
@@ -245,7 +245,7 @@ Expected: PASS (3 tests)
 - [ ] **Step 5: Commit**
 
 ```bash
-git add rust/mt5-pipe
+git add packages/mt5-pipe
 git commit -m "feat: decode MqlTick and MqlRates"
 ```
 
@@ -254,8 +254,8 @@ git commit -m "feat: decode MqlTick and MqlRates"
 ### Task 4: Pipe transport and discovery
 
 **Files:**
-- Create: `rust/mt5-pipe/src/pipe.rs`
-- Test: `rust/mt5-pipe/tests/pipe.rs`
+- Create: `packages/mt5-pipe/src/pipe.rs`
+- Test: `packages/mt5-pipe/tests/pipe.rs`
 
 **Interfaces:**
 - Produces: `pub fn find_terminal_pipes() -> std::io::Result<Vec<String>>` returning
@@ -307,7 +307,7 @@ Expected: PASS (2 tests)
 - [ ] **Step 5: Commit**
 
 ```bash
-git add rust/mt5-pipe
+git add packages/mt5-pipe
 git commit -m "feat: discover and open the terminal pipe"
 ```
 
@@ -316,8 +316,8 @@ git commit -m "feat: discover and open the terminal pipe"
 ### Task 5: The client, and the live handshake
 
 **Files:**
-- Create: `rust/mt5-pipe/src/client.rs`, `rust/mt5-pipe/src/bin/mt5-probe.rs`
-- Test: `rust/mt5-pipe/tests/live.rs`
+- Create: `packages/mt5-pipe/src/client.rs`, `packages/mt5-pipe/src/bin/mt5-probe.rs`
+- Test: `packages/mt5-pipe/tests/live.rs`
 
 **Interfaces:**
 - Consumes: all earlier tasks.
@@ -372,6 +372,6 @@ Expected: PASS (2 tests), with the build asserting 6411.
 - [ ] **Step 6: Commit**
 
 ```bash
-git add rust/mt5-pipe
+git add packages/mt5-pipe
 git commit -m "feat: client and probe, handshake proven against the terminal"
 ```
