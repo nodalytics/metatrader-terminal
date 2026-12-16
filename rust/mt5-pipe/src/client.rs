@@ -1,0 +1,205 @@
+//! A request/response client over one terminal connection.
+//!
+//! Generic over the transport so the protocol logic is testable without a
+//! terminal; `connect`/`connect_auto` supply the Windows pipe.
+
+use std::io::{Read, Write};
+
+use crate::codec::{encode_request, read_response, Arg, CodecError, Response};
+use crate::types::{decode_rates, MqlRates, MqlTick, RECORD_LEN};
+
+/// Command ids, as observed on the wire.
+pub mod cmd {
+    pub const HANDSHAKE: u32 = 4;
+    pub const COPY_RATES_FROM_POS: u32 = 108;
+    pub const SYMBOL_INFO_TICK: u32 = 172;
+}
+
+/// What can go wrong talking to the terminal.
+#[derive(Debug)]
+pub enum ClientError {
+    /// No terminal pipe was found, or more than one was.
+    Discovery(usize),
+    /// Pipe enumeration is not available here, so a name must be supplied.
+    /// Wine is the case that matters: it answers with an OS error rather than
+    /// an empty list, and the terminal may be perfectly healthy.
+    EnumerationUnavailable(std::io::Error),
+    /// The terminal answered a different command than was asked.
+    Mismatch {
+        sent: u32,
+        got: u32,
+    },
+    /// A reply carried a payload of the wrong size for its type, which means
+    /// the record layout changed and decoding it would invent plausible data.
+    PayloadSize {
+        cmd: u32,
+        expected: usize,
+        got: usize,
+    },
+    /// An earlier error left unread bytes in the pipe. Every later reply would
+    /// be offset by a frame, and a same-command reply would decode cleanly as
+    /// the wrong symbol's data, so the connection refuses further use.
+    Poisoned,
+    Codec(CodecError),
+    Io(std::io::Error),
+}
+
+impl std::fmt::Display for ClientError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Discovery(0) => write!(f, "no terminal pipe found"),
+            Self::Discovery(n) => write!(f, "{n} terminal pipes found, expected one"),
+            Self::EnumerationUnavailable(e) => {
+                write!(f, "cannot list pipes here ({e}); supply a pipe name")
+            }
+            Self::Mismatch { sent, got } => write!(f, "sent command {sent}, got {got}"),
+            Self::PayloadSize { cmd, expected, got } => {
+                write!(f, "command {cmd} returned {got} bytes, expected {expected}")
+            }
+            Self::Poisoned => write!(
+                f,
+                "connection desynchronised by an earlier error; reconnect"
+            ),
+            Self::Codec(e) => write!(f, "{e}"),
+            Self::Io(e) => write!(f, "io error: {e}"),
+        }
+    }
+}
+
+impl std::error::Error for ClientError {}
+
+impl From<CodecError> for ClientError {
+    fn from(e: CodecError) -> Self {
+        Self::Codec(e)
+    }
+}
+
+impl From<std::io::Error> for ClientError {
+    fn from(e: std::io::Error) -> Self {
+        Self::Io(e)
+    }
+}
+
+type Result<T> = std::result::Result<T, ClientError>;
+
+/// A connection to one terminal.
+pub struct Client<T: Read + Write> {
+    transport: T,
+    poisoned: bool,
+}
+
+impl<T: Read + Write> Client<T> {
+    /// Wrap an already-open transport.
+    pub fn with_transport(transport: T) -> Self {
+        Self {
+            transport,
+            poisoned: false,
+        }
+    }
+
+    /// Whether an earlier error left the stream misaligned.
+    pub fn is_poisoned(&self) -> bool {
+        self.poisoned
+    }
+
+    fn call(&mut self, cmd: u32, args: &[Arg]) -> Result<Response> {
+        if self.poisoned {
+            return Err(ClientError::Poisoned);
+        }
+        // Anything that fails from here until a whole frame has been read may
+        // leave bytes in the pipe. Only a venue status is safe to continue
+        // from, because the frame was fully consumed before it was rejected.
+        match self.exchange(cmd, args) {
+            Ok(r) => Ok(r),
+            Err(ClientError::Codec(CodecError::Status(s))) => {
+                Err(ClientError::Codec(CodecError::Status(s)))
+            }
+            Err(e) => {
+                self.poisoned = true;
+                Err(e)
+            }
+        }
+    }
+
+    fn exchange(&mut self, cmd: u32, args: &[Arg]) -> Result<Response> {
+        self.transport.write_all(&encode_request(cmd, args))?;
+        self.transport.flush()?;
+        let r = read_response(&mut self.transport)?;
+        if r.cmd != cmd {
+            return Err(ClientError::Mismatch {
+                sent: cmd,
+                got: r.cmd,
+            });
+        }
+        Ok(r)
+    }
+
+    /// Introduce this client and learn the terminal's build number.
+    pub fn handshake(&mut self) -> Result<u32> {
+        let r = self.call(cmd::HANDSHAKE, &[Arg::U32(3), Arg::Str("Python")])?;
+        if r.payload.len() < 4 {
+            return Err(CodecError::Truncated.into());
+        }
+        Ok(u32::from_le_bytes(r.payload[..4].try_into().unwrap()))
+    }
+
+    /// The latest tick for a symbol.
+    pub fn symbol_info_tick(&mut self, symbol: &str) -> Result<MqlTick> {
+        let r = self.call(cmd::SYMBOL_INFO_TICK, &[Arg::Str(symbol)])?;
+        if r.payload.len() != RECORD_LEN {
+            return Err(ClientError::PayloadSize {
+                cmd: cmd::SYMBOL_INFO_TICK,
+                expected: RECORD_LEN,
+                got: r.payload.len(),
+            });
+        }
+        Ok(MqlTick::from_bytes(&r.payload)?)
+    }
+
+    /// Bars counted back from a position on the chart.
+    pub fn copy_rates_from_pos(
+        &mut self,
+        symbol: &str,
+        timeframe: u32,
+        start_pos: u32,
+        count: u32,
+    ) -> Result<Vec<MqlRates>> {
+        let r = self.call(
+            cmd::COPY_RATES_FROM_POS,
+            &[
+                Arg::Str(symbol),
+                Arg::U32(timeframe),
+                Arg::U32(start_pos),
+                Arg::U32(count),
+            ],
+        )?;
+        Ok(decode_rates(&r.payload)?)
+    }
+}
+
+#[cfg(windows)]
+mod windows_impl {
+    use super::{Client, ClientError, Result};
+    use crate::pipe::{find_terminal_pipes, PipeTransport};
+    use std::time::Duration;
+
+    impl Client<PipeTransport> {
+        /// Connect to the only terminal pipe published.
+        ///
+        /// This cannot work inside a Wine prefix: listing the pipe directory
+        /// there fails outright, so use [`Client::connect`] with a name. The
+        /// error says which case it is.
+        pub fn connect_auto(timeout: Duration) -> Result<Self> {
+            let pipes = find_terminal_pipes().map_err(ClientError::EnumerationUnavailable)?;
+            match pipes.len() {
+                1 => Self::connect(&pipes[0], timeout),
+                n => Err(ClientError::Discovery(n)),
+            }
+        }
+
+        /// Connect to a named pipe.
+        pub fn connect(name: &str, timeout: Duration) -> Result<Self> {
+            Ok(Self::with_transport(PipeTransport::connect(name, timeout)?))
+        }
+    }
+}
