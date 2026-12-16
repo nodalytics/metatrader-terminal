@@ -6,6 +6,7 @@
 
 pub mod client;
 pub mod codec;
+pub mod stream;
 pub mod types;
 
 #[cfg(windows)]
