@@ -121,3 +121,78 @@ pub fn decode_rates(payload: &[u8]) -> Result<Vec<MqlRates>, CodecError> {
         .map(|i| MqlRates::from_bytes(&body[i * RECORD_LEN..(i + 1) * RECORD_LEN]))
         .collect()
 }
+
+/// One level of the depth of market.
+///
+/// Four fields, in the order the package's `BookInfo` reports them, packed
+/// with no padding: 4 + 8 + 8 + 8. The packing is not a guess — `MqlTick`
+/// places an `f64` at offset 56 directly after a `u32`, which only holds if
+/// the protocol packs.
+///
+/// The field is `volume_dbl`, which is what the package calls it; the MQL5
+/// documentation calls the same field `volume_real`.
+///
+/// Unvalidated against a live book: every broker reachable from here refuses
+/// the subscription, so no real record has been seen. The request side and
+/// the empty-array case are confirmed.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct MqlBookInfo {
+    pub book_type: BookType,
+    pub price: f64,
+    pub volume: i64,
+    pub volume_dbl: f64,
+}
+
+/// Which side a book level sits on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BookType {
+    Sell,
+    Buy,
+    SellMarket,
+    BuyMarket,
+    /// A value the terminal sent that this client does not know. Kept rather
+    /// than mapped to a side, because guessing a side is worse than not
+    /// knowing one.
+    Unknown(u32),
+}
+
+impl From<u32> for BookType {
+    fn from(v: u32) -> Self {
+        match v {
+            1 => Self::Sell,
+            2 => Self::Buy,
+            3 => Self::SellMarket,
+            4 => Self::BuyMarket,
+            other => Self::Unknown(other),
+        }
+    }
+}
+
+/// Bytes in one `MqlBookInfo` on the wire.
+pub const BOOK_RECORD_LEN: usize = 28;
+
+/// Decode a `[u32 count][count x MqlBookInfo]` payload.
+pub fn decode_book(payload: &[u8]) -> Result<Vec<MqlBookInfo>, CodecError> {
+    if payload.len() < 4 {
+        return Err(CodecError::Truncated);
+    }
+    let count = u32::from_le_bytes(payload[..4].try_into().unwrap()) as usize;
+    let body = &payload[4..];
+    let needed = count
+        .checked_mul(BOOK_RECORD_LEN)
+        .ok_or(CodecError::Truncated)?;
+    if body.len() < needed {
+        return Err(CodecError::Truncated);
+    }
+    let mut out = Vec::with_capacity(count);
+    for i in 0..count {
+        let mut c = Cursor::new(&body[i * BOOK_RECORD_LEN..]);
+        out.push(MqlBookInfo {
+            book_type: BookType::from(c.u32()?),
+            price: c.f64()?,
+            volume: c.i64()?,
+            volume_dbl: c.f64()?,
+        });
+    }
+    Ok(out)
+}
