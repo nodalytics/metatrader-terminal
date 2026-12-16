@@ -1,6 +1,6 @@
 mod common;
 use common::hex;
-use mt5_pipe::codec::{encode_request, Arg};
+use metatrader5::codec::{encode_request, Arg};
 
 #[test]
 fn encodes_the_handshake() {

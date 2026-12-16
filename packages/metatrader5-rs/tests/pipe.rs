@@ -1,6 +1,6 @@
 #![cfg(windows)]
 
-use mt5_pipe::pipe::{find_terminal_pipes, PipeTransport};
+use metatrader5::pipe::{find_terminal_pipes, PipeTransport};
 use std::io::Write as _;
 use std::time::{Duration, Instant};
 

@@ -1,8 +1,8 @@
 mod common;
 use common::unhex;
-use mt5_pipe::client::cmd;
-use mt5_pipe::codec::{encode_request, Arg};
-use mt5_pipe::types::{decode_book, BookType, BOOK_RECORD_LEN};
+use metatrader5::client::cmd;
+use metatrader5::codec::{encode_request, Arg};
+use metatrader5::types::{decode_book, BookType, BOOK_RECORD_LEN};
 
 /// Captured from the real terminal: market_book_add("EURUSD"). The request
 /// side is observable even where the venue refuses the subscription, so this

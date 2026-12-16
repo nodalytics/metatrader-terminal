@@ -2,8 +2,8 @@
 //! These need a running MT5 terminal, so they are ignored by default.
 //! Run with: cargo test --test live -- --ignored
 
-use mt5_pipe::client::Client;
-use mt5_pipe::pipe::find_terminal_pipes;
+use metatrader5::client::Client;
+use metatrader5::pipe::find_terminal_pipes;
 use std::sync::{Mutex, MutexGuard, OnceLock};
 use std::time::Duration;
 

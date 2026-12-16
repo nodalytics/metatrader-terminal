@@ -13,6 +13,7 @@ pub mod cmd {
     pub const HANDSHAKE: u32 = 4;
     pub const COPY_RATES_FROM_POS: u32 = 108;
     pub const SYMBOL_INFO_TICK: u32 = 172;
+    pub const COPY_TICKS_FROM: u32 = 104;
     pub const MARKET_BOOK_ADD: u32 = 191;
     pub const MARKET_BOOK_RELEASE: u32 = 192;
     pub const MARKET_BOOK_GET: u32 = 193;
@@ -178,6 +179,40 @@ impl<T: Read + Write> Client<T> {
     pub fn market_book_get(&mut self, symbol: &str) -> Result<Vec<MqlBookInfo>> {
         let r = self.call(cmd::MARKET_BOOK_GET, &[Arg::Str(symbol)])?;
         Ok(decode_book(&r.payload)?)
+    }
+
+    /// Ticks from a point in time, up to `count`.
+    ///
+    /// `from_msc` is in **milliseconds**, as the captured frames show. Passing
+    /// seconds asks for everything since 1970 and the terminal stops
+    /// answering, which reads as a dead venue rather than a bad argument.
+    pub fn copy_ticks_from(
+        &mut self,
+        symbol: &str,
+        from_msc: i64,
+        count: u32,
+    ) -> Result<Vec<MqlTick>> {
+        let r = self.call(
+            cmd::COPY_TICKS_FROM,
+            &[
+                Arg::Str(symbol),
+                Arg::I64(from_msc),
+                Arg::U32(count),
+                Arg::U32(u32::MAX),
+            ],
+        )?;
+        let mut out = Vec::new();
+        if r.payload.len() >= 4 {
+            let n = u32::from_le_bytes(r.payload[..4].try_into().unwrap()) as usize;
+            for i in 0..n {
+                let off = 4 + i * RECORD_LEN;
+                if r.payload.len() < off + RECORD_LEN {
+                    return Err(CodecError::Truncated.into());
+                }
+                out.push(MqlTick::from_bytes(&r.payload[off..off + RECORD_LEN])?);
+            }
+        }
+        Ok(out)
     }
 
     /// Bars counted back from a position on the chart.

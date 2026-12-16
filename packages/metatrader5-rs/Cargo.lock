@@ -3,7 +3,7 @@
 version = 4
 
 [[package]]
-name = "mt5-pipe"
+name = "metatrader5"
 version = "0.1.0"
 dependencies = [
  "windows-sys",

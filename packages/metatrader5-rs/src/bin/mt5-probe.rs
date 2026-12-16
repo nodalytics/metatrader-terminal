@@ -9,8 +9,8 @@ fn main() {
 
 #[cfg(windows)]
 fn main() {
-    use mt5_pipe::client::Client;
-    use mt5_pipe::pipe::find_terminal_pipes;
+    use metatrader5::client::Client;
+    use metatrader5::pipe::find_terminal_pipes;
     use std::time::Duration;
 
     // An explicit name is how this works under Wine, where the pipe
