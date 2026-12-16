@@ -7,6 +7,11 @@ use std::io::{Read, Write};
 
 use crate::codec::{encode_request, read_response, Arg, CodecError, Response};
 use crate::constants::Timeframe;
+use crate::structs::{
+    decode_account_info, decode_deals, decode_orders, decode_positions, decode_symbol_info,
+    decode_terminal_info, AccountInfo, SymbolInfo, TerminalInfo, TradeDeal, TradeOrder,
+    TradePosition,
+};
 use crate::types::{decode_book, decode_rates, MqlBookInfo, MqlRates, MqlTick, RECORD_LEN};
 
 /// Command ids, as observed on the wire.
@@ -16,6 +21,13 @@ pub mod cmd {
     pub const SYMBOL_INFO_TICK: u32 = 172;
     pub const COPY_TICKS_FROM: u32 = 104;
     pub const COPY_TICKS_RANGE: u32 = 105;
+    pub const LOGIN: u32 = 5;
+    pub const POSITIONS_GET: u32 = 121;
+    pub const ORDERS_GET: u32 = 131;
+    pub const HISTORY_DEALS: u32 = 151;
+    pub const SYMBOL_INFO: u32 = 170;
+    pub const TERMINAL_INFO: u32 = 180;
+    pub const ACCOUNT_INFO: u32 = 190;
     pub const MARKET_BOOK_ADD: u32 = 191;
     pub const MARKET_BOOK_RELEASE: u32 = 192;
     pub const MARKET_BOOK_GET: u32 = 193;
@@ -42,6 +54,19 @@ pub enum ClientError {
         expected: usize,
         got: usize,
     },
+    /// The process serving the pipe is not the terminal that was asked for.
+    ///
+    /// The pipe name is derived from a path by a published rule, so another
+    /// local process can create that name first. Credentials are never sent
+    /// to a server whose identity has not been confirmed.
+    ImpostorServer {
+        expected: String,
+        actual: String,
+    },
+
+    /// Credentials were offered on a connection whose server was never
+    /// identified. Connect by terminal path, which verifies it.
+    ServerNotVerified,
     /// An earlier error left unread bytes in the pipe. Every later reply would
     /// be offset by a frame, and a same-command reply would decode cleanly as
     /// the wrong symbol's data, so the connection refuses further use.
@@ -62,6 +87,14 @@ impl std::fmt::Display for ClientError {
             Self::PayloadSize { cmd, expected, got } => {
                 write!(f, "command {cmd} returned {got} bytes, expected {expected}")
             }
+            Self::ImpostorServer { expected, actual } => write!(
+                f,
+                "the pipe is served by {actual}, not the expected {expected}"
+            ),
+            Self::ServerNotVerified => write!(
+                f,
+                "refusing to send credentials to an unidentified pipe server"
+            ),
             Self::Poisoned => write!(
                 f,
                 "connection desynchronised by an earlier error; reconnect"
@@ -92,6 +125,8 @@ type Result<T> = std::result::Result<T, ClientError>;
 pub struct Client<T: Read + Write> {
     transport: T,
     poisoned: bool,
+    /// The terminal whose identity was confirmed, where one was.
+    verified_exe: Option<String>,
 }
 
 impl<T: Read + Write> Client<T> {
@@ -100,6 +135,7 @@ impl<T: Read + Write> Client<T> {
         Self {
             transport,
             poisoned: false,
+            verified_exe: None,
         }
     }
 
@@ -160,6 +196,71 @@ impl<T: Read + Write> Client<T> {
             });
         }
         Ok(MqlTick::from_bytes(&r.payload)?)
+    }
+
+    /// Log the terminal into an account.
+    ///
+    /// Returns whether the terminal accepted the credentials. Note this
+    /// changes which account the *terminal* is attached to, affecting every
+    /// other client of it, so it is not something to call speculatively.
+    ///
+    /// The argument shape comes from a captured frame. It is deliberately not
+    /// exercised against a live terminal: a login displaces whatever session
+    /// that terminal already holds, and the terminals available to test
+    /// against are ones real strategies are attached to.
+    pub fn login(&mut self, account: i64, password: &str, server: &str) -> Result<bool> {
+        if self.verified_exe.is_none() {
+            return Err(ClientError::ServerNotVerified);
+        }
+        let r = self.call(
+            cmd::LOGIN,
+            &[
+                Arg::U32(0),
+                Arg::I64(account),
+                Arg::Str(password),
+                Arg::Str(server),
+            ],
+        )?;
+        Ok(r.status == 1)
+    }
+
+    /// Everything the terminal knows about a symbol.
+    pub fn symbol_info(&mut self, symbol: &str) -> Result<SymbolInfo> {
+        let r = self.call(cmd::SYMBOL_INFO, &[Arg::Str(symbol)])?;
+        Ok(decode_symbol_info(&r.payload)?)
+    }
+
+    /// The account's state.
+    pub fn account_info(&mut self) -> Result<AccountInfo> {
+        let r = self.call(cmd::ACCOUNT_INFO, &[])?;
+        Ok(decode_account_info(&r.payload)?)
+    }
+
+    /// The terminal's own state, including its build.
+    pub fn terminal_info(&mut self) -> Result<TerminalInfo> {
+        let r = self.call(cmd::TERMINAL_INFO, &[])?;
+        Ok(decode_terminal_info(&r.payload)?)
+    }
+
+    /// Every pending order.
+    pub fn orders_get(&mut self) -> Result<Vec<TradeOrder>> {
+        let r = self.call(cmd::ORDERS_GET, &[])?;
+        Ok(decode_orders(&r.payload)?)
+    }
+
+    /// Every open position.
+    pub fn positions_get(&mut self) -> Result<Vec<TradePosition>> {
+        let r = self.call(cmd::POSITIONS_GET, &[])?;
+        Ok(decode_positions(&r.payload)?)
+    }
+
+    /// Deals between two instants, as seconds since the epoch.
+    ///
+    /// The argument shape is the one the package sends. A terminal that
+    /// disagrees answers with a non-success status rather than bad data.
+    pub fn history_deals(&mut self, from: i64, to: i64) -> Result<Vec<TradeDeal>> {
+        let r = self.call(cmd::HISTORY_DEALS, &[Arg::I64(from), Arg::I64(to)])?;
+        Ok(decode_deals(&r.payload)?)
     }
 
     /// Subscribe to a symbol's depth of market.
@@ -264,6 +365,10 @@ mod windows_impl {
             let running = crate::terminals::find_running_terminals()
                 .map_err(ClientError::EnumerationUnavailable)?;
             match running.len() {
+                // Deliberately NOT connect_to_terminal: verifying a
+                // discovered path against itself is circular, and would mark
+                // anything named terminal64.exe as verified. A caller that
+                // intends to send credentials passes the path it trusts.
                 1 => return Self::connect(&running[0].pipe_name, timeout),
                 n if n > 1 => return Err(ClientError::Discovery(n)),
                 _ => {}
@@ -282,6 +387,35 @@ mod windows_impl {
             Ok(Self::with_transport(PipeTransport::connect(name, timeout)?))
         }
 
+        /// Launch the terminal at `exe_path` if needed, then connect.
+        ///
+        /// This is what the Python package's `initialize(path=...)` does, and
+        /// launching is a local process spawn rather than a protocol
+        /// operation: a terminal already running issues no command at all.
+        ///
+        /// The pipe name is derived from the path, so it is known before the
+        /// process exists and the wait is a plain connect retry.
+        pub fn launch(exe_path: &str, timeout: Duration) -> Result<Self> {
+            if let Ok(c) = Self::connect_to_terminal(exe_path, timeout) {
+                return Ok(c);
+            }
+            std::process::Command::new(exe_path)
+                .spawn()
+                .map_err(ClientError::Io)?;
+            // The terminal opens its pipe some seconds after the process
+            // starts; a connect before then fails rather than waiting.
+            let deadline = std::time::Instant::now() + timeout;
+            let mut last = None;
+            while std::time::Instant::now() < deadline {
+                match Self::connect_to_terminal(exe_path, Duration::from_millis(500)) {
+                    Ok(c) => return Ok(c),
+                    Err(e) => last = Some(e),
+                }
+                std::thread::sleep(Duration::from_millis(250));
+            }
+            Err(last.unwrap_or(ClientError::Discovery(0)))
+        }
+
         /// Connect to the terminal installed at `exe_path`.
         ///
         /// Derives the pipe name instead of looking for it, which is the only
@@ -289,7 +423,33 @@ mod windows_impl {
         /// listed there at all. `exe_path` is the Windows-side path to
         /// `terminal64.exe`, extension included.
         pub fn connect_to_terminal(exe_path: &str, timeout: Duration) -> Result<Self> {
-            Self::connect(&crate::naming::pipe_name_for_terminal(exe_path), timeout)
+            let mut c = Self::connect(&crate::naming::pipe_name_for_terminal(exe_path), timeout)?;
+            c.verify_server(exe_path)?;
+            Ok(c)
+        }
+
+        /// Confirm the pipe is served by the terminal at `exe_path`.
+        ///
+        /// The name is derived by a published rule, so another local process
+        /// can create it first and collect whatever is sent. Comparing the
+        /// serving process's own image path closes that: an impostor would
+        /// have to be running from the same path, which is the terminal.
+        fn verify_server(&mut self, exe_path: &str) -> Result<()> {
+            let pid = self
+                .transport
+                .server_process_id()
+                .map_err(ClientError::Io)?;
+            let actual = crate::terminals::image_path(pid)
+                .unwrap_or_else(|| format!("pid {pid}, image unreadable"));
+            if actual.eq_ignore_ascii_case(exe_path) && crate::terminals::runs_as_same_user(pid) {
+                self.verified_exe = Some(actual);
+                Ok(())
+            } else {
+                Err(ClientError::ImpostorServer {
+                    expected: exe_path.to_string(),
+                    actual,
+                })
+            }
         }
     }
 }

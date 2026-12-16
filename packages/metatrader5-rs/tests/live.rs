@@ -70,3 +70,92 @@ fn live_rates_are_consecutive() {
         assert!(pair[0].high >= pair[0].open && pair[0].low <= pair[0].open);
     }
 }
+
+#[test]
+#[ignore = "needs a running MT5 terminal"]
+fn the_account_and_terminal_decode_from_a_live_terminal() {
+    let _guard = terminal();
+    let mut c = Client::connect_auto(Duration::from_secs(5)).unwrap();
+    c.handshake().unwrap();
+
+    let t = c.terminal_info().unwrap();
+    assert!(t.build >= 6000, "build {} looks wrong", t.build);
+    assert!(!t.name.is_empty(), "terminal name should not be empty");
+    assert!(
+        t.path.contains(":\\") && !t.data_path.is_empty(),
+        "path should be an absolute Windows path"
+    );
+
+    let a = c.account_info().unwrap();
+    assert!(a.login > 0, "a live account has a login");
+    assert_eq!(a.currency.len(), 3, "a currency code is three letters");
+    assert!(a.leverage > 0, "a live account has leverage");
+    // equity = balance + floating profit, whatever the account holds.
+    assert!((a.equity - (a.balance + a.profit)).abs() < 0.01);
+}
+
+#[test]
+#[ignore = "needs a running MT5 terminal"]
+fn the_trade_collections_decode_from_a_live_terminal() {
+    let _guard = terminal();
+    let mut c = Client::connect_auto(Duration::from_secs(5)).unwrap();
+    c.handshake().unwrap();
+
+    // These may legitimately be empty; decoding without error is the claim.
+    let ps = c.positions_get().unwrap();
+    for p in &ps {
+        assert!(!p.symbol.is_empty(), "a position names its symbol");
+        assert!(p.volume > 0.0, "a position has volume");
+        assert!(p.price_open > 0.0, "a position has an open price");
+    }
+
+    let os = c.orders_get().unwrap();
+    for o in &os {
+        assert!(!o.symbol.is_empty(), "an order names its symbol");
+        assert!(o.ticket > 0, "an order has a ticket");
+    }
+
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs() as i64;
+    let ds = c.history_deals(now - 7 * 24 * 3600, now + 3600).unwrap();
+    for d in &ds {
+        assert!(d.ticket > 0, "a deal has a ticket");
+        assert!(d.time > 0, "a deal has a time");
+    }
+    println!(
+        "live: {} positions, {} orders, {} deals",
+        ps.len(),
+        os.len(),
+        ds.len()
+    );
+}
+
+#[test]
+#[ignore = "needs a running MT5 terminal"]
+fn a_symbol_decodes_from_a_live_terminal() {
+    let _guard = terminal();
+    let mut c = Client::connect_auto(Duration::from_secs(5)).unwrap();
+    c.handshake().unwrap();
+    let s = c.symbol_info("EURUSD").unwrap();
+
+    assert_eq!(s.name, "EURUSD");
+    assert_eq!(s.currency_base, "EUR");
+    assert_eq!(s.currency_profit, "USD");
+    assert_eq!(s.digits, 5);
+    assert!(s.bid > 0.0 && s.ask >= s.bid, "a live quote is ordered");
+    // The spread field must agree with the quote in the same payload: this
+    // is what proved the alignment rather than any single field matching.
+    let derived = ((s.ask - s.bid) / s.point).round() as u32;
+    assert_eq!(
+        derived, s.spread,
+        "derived spread {derived} should equal the spread field {}",
+        s.spread
+    );
+    assert!(s.volume_min > 0.0, "a tradable symbol has a minimum volume");
+    println!(
+        "live symbol: digits {} spread {} point {}",
+        s.digits, s.spread, s.point
+    );
+}
