@@ -14,6 +14,7 @@ pub mod cmd {
     pub const COPY_RATES_FROM_POS: u32 = 108;
     pub const SYMBOL_INFO_TICK: u32 = 172;
     pub const COPY_TICKS_FROM: u32 = 104;
+    pub const COPY_TICKS_RANGE: u32 = 105;
     pub const MARKET_BOOK_ADD: u32 = 191;
     pub const MARKET_BOOK_RELEASE: u32 = 192;
     pub const MARKET_BOOK_GET: u32 = 193;
@@ -201,18 +202,26 @@ impl<T: Read + Write> Client<T> {
                 Arg::U32(u32::MAX),
             ],
         )?;
-        let mut out = Vec::new();
-        if r.payload.len() >= 4 {
-            let n = u32::from_le_bytes(r.payload[..4].try_into().unwrap()) as usize;
-            for i in 0..n {
-                let off = 4 + i * RECORD_LEN;
-                if r.payload.len() < off + RECORD_LEN {
-                    return Err(CodecError::Truncated.into());
-                }
-                out.push(MqlTick::from_bytes(&r.payload[off..off + RECORD_LEN])?);
-            }
-        }
-        Ok(out)
+        decode_ticks(&r.payload).map_err(Into::into)
+    }
+
+    /// Every tick in a time range, both bounds in milliseconds.
+    pub fn copy_ticks_range(
+        &mut self,
+        symbol: &str,
+        from_msc: i64,
+        to_msc: i64,
+    ) -> Result<Vec<MqlTick>> {
+        let r = self.call(
+            cmd::COPY_TICKS_RANGE,
+            &[
+                Arg::Str(symbol),
+                Arg::I64(from_msc),
+                Arg::I64(to_msc),
+                Arg::U32(u32::MAX),
+            ],
+        )?;
+        decode_ticks(&r.payload).map_err(Into::into)
     }
 
     /// Bars counted back from a position on the chart.
@@ -261,4 +270,20 @@ mod windows_impl {
             Ok(Self::with_transport(PipeTransport::connect(name, timeout)?))
         }
     }
+}
+
+/// Decode a `[u32 count][count x MqlTick]` payload.
+fn decode_ticks(payload: &[u8]) -> std::result::Result<Vec<MqlTick>, CodecError> {
+    if payload.len() < 4 {
+        return Ok(Vec::new());
+    }
+    let count = u32::from_le_bytes(payload[..4].try_into().unwrap()) as usize;
+    let body = &payload[4..];
+    let needed = count.checked_mul(RECORD_LEN).ok_or(CodecError::Truncated)?;
+    if body.len() < needed {
+        return Err(CodecError::Truncated);
+    }
+    (0..count)
+        .map(|i| MqlTick::from_bytes(&body[i * RECORD_LEN..(i + 1) * RECORD_LEN]))
+        .collect()
 }
