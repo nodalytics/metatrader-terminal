@@ -1,108 +1,134 @@
 # metatrader5-rs
 
-A Rust client for the MetaTrader 5 terminal's named-pipe protocol. It talks to
-the terminal directly — no Python, no `MetaTrader5` package, no NumPy.
+A Rust client for the MetaTrader 5 terminal. It speaks the terminal's
+named-pipe protocol directly — no Python, no `MetaTrader5` package, no NumPy.
 
 ```rust
 use metatrader5::client::Client;
 use std::time::Duration;
 
+// Finds the running terminal, on Windows and inside a Wine prefix alike.
 let mut mt5 = Client::connect_auto(Duration::from_secs(5))?;
 println!("terminal build {}", mt5.handshake()?);
+
 let tick = mt5.symbol_info_tick("EURUSD")?;
 println!("{} / {}", tick.bid, tick.ask);
+
+let account = mt5.account_info()?;
+println!("{} {}", account.balance, account.currency);
 ```
 
-## The protocol
+The wire format is documented with the rest of the protocol work, in
+`research/specs/2026-12-16-mt5-core-pyd-protocol.md` of the research
+repository, not here.
 
-A request is one write:
+## What it covers
+
+| Area | |
+|---|---|
+| Quotes and bars | `symbol_info_tick`, `copy_ticks_from`, `copy_ticks_range`, `copy_rates_from_pos` |
+| Streaming | `TickStream`, which polls and de-duplicates across the millisecond boundary |
+| Structures | `account_info`, `terminal_info`, `symbol_info` (96 fields), `orders_get`, `positions_get`, `history_deals` |
+| Session | `connect_auto`, `connect_to_terminal`, `launch` (the equivalent of `initialize(path=...)`), `login` |
+| Market depth | `market_book_add`, `market_book_release`, `market_book_get` |
+| Constants | The terminal's 223 constants, as 8 enums plus `constants::raw` |
+
+## Finding the terminal
+
+The terminal names its pipe after a digest of its own executable path:
 
 ```
-[u32 payload_len][u32 cmd][args...]
+MT5.Terminal. + UPPER(SHA256(UTF-16LE(lower("\\?\" + path to terminal64.exe))))
 ```
 
-A response is **two reads**: a 4-byte length, then the frame itself.
+So a name can be computed rather than discovered, which is what makes this
+work under Wine. Three entry points:
 
-```
-[u32 cmd][u32 status][payload]
-```
+- `connect_auto` — enumerates **processes** and derives each terminal's pipe.
+  Several terminals in different directories resolve to distinct pipes; more
+  than one running yields `Discovery(n)` so the caller chooses.
+- `connect_to_terminal(exe_path)` — derives the name from a path directly.
+- `launch(exe_path)` — spawns the terminal if it is not running, then connects.
 
-`status == 1` means success. Everything is little-endian. A string is
-`[u32 char_count][UTF-16LE units]` — a count of code units, not bytes, which
-is the kind of detail that only shows up with a non-ASCII symbol name. An
-array is `[u32 count][count x fixed-size record]`.
+`connect(name)` remains for a name you already hold.
 
-Records are **packed, with no padding**. `MqlTick` places an `f64` at offset
-56 immediately after a `u32` at 52, which no natural alignment would do. Both
-`MqlTick` and `MqlRates` are 60 bytes; `MqlBookInfo` is 28.
+## Wine
 
-A request with no arguments is **8 bytes**, not 12: the payload is the command
-id alone. Nine of the terminal's commands use that shape.
+Everything above works inside a Wine prefix, with one exception: **the pipe
+namespace cannot be listed there at all**. `NtOpenFile` on `\??\pipe\`
+succeeds and `NtQueryDirectoryFile` returns `STATUS_BAD_DEVICE_TYPE`, so the
+failure is below Win32 and no shim reaches it. Process enumeration does work,
+which is why discovery goes that way round.
+
+This is a Windows binary running inside the prefix, not a Linux binary. Wine
+implements named pipes internally, so a native Linux process has no path to
+one.
+
+## Sending credentials
+
+`login` puts a password on the wire, and the pipe name is derived by a rule
+that is published — so another local process could create that name first and
+collect whatever is sent. Connecting by path therefore **verifies the server's
+identity** (`GetNamedPipeServerProcessId`, then a comparison of the serving
+process's own image path), and `login` refuses with `ServerNotVerified` on a
+connection where that check never ran.
+
+`login` also changes which account the *terminal* is attached to, affecting
+every other client of it. Its argument shape comes from a captured frame and
+is deliberately not exercised against a live terminal: a login displaces
+whatever session that terminal holds.
 
 ## What is proven, and what is not
 
-Everything here was decoded by watching real traffic at `ntdll!NtWriteFile`
-and `NtReadFile` — not from documentation. The tests carry captured frames as
-fixtures, so a layout change fails loudly instead of returning plausible
-numbers.
+Everything was decoded by watching real traffic at `ntdll!NtWriteFile` and
+`NtReadFile`, and each structure layout by aligning a captured response
+against the values the Python package parsed from those same bytes.
 
 | Area | Status |
 |---|---|
-| Framing, status handling, short reads | Verified against a live terminal, build 6411 |
-| `symbol_info_tick`, `copy_rates_from_pos`, `copy_ticks_from` | Verified live |
-| Market depth (`market_book_*`) | Command ids and request bytes verified against captured frames. **The `MqlBookInfo` response layout is not validated** — every broker reachable from here refuses the subscription, so no real record has been seen. |
-| `order_send` | Not implemented. Its id is probably 161, by inference from the gap between `order_check` (160) and `order_calc_margin` (162), but that is an inference and is labelled as one. |
+| Framing, status handling, short reads | Verified live, build 6411 |
+| Quotes, bars, ticks | Verified live |
+| `AccountInfo`, `TerminalInfo`, `SymbolInfo`, `TradeOrder`, `TradePosition`, `TradeDeal` | Verified live. The strongest checks are internal identities: `equity == balance + profit`, and `(ask - bid) / point == spread` |
+| Pipe-name derivation | Reproduces a live terminal's digest; exercised on Windows and under Wine |
+| Market depth | Request bytes verified against captured frames. **The `MqlBookInfo` response layout is not validated** — every venue reachable from here refuses the subscription, so no real record has been seen |
+| `login` | Implemented from a captured frame, **not exercised live** |
+| `order_send` | Not implemented. Its id is 161, confirmed by capture |
 
-## Running inside Wine
-
-On Linux the terminal runs under Wine, and that is where this client runs too
-— as a Windows binary inside the same prefix, because Wine implements named
-pipes internally. The pipe is not a file a Linux process can open.
-
-**`connect_auto` does not work there.** Listing the pipe namespace fails under
-Wine with an OS error rather than returning an empty list, so the client
-cannot discover the terminal and must be given a name:
-
-```rust
-Client::connect(r"\\.\pipe\MT5.Terminal.<64 hex>", timeout)
-```
-
-The error distinguishes the two cases: `EnumerationUnavailable` means ask with
-a name, `Discovery(0)` means no terminal is running.
-
-The pipe's name is a 64-hex digest **of the terminal's data directory path**.
-Proven both ways: the same installation at two paths produced two digests, and
-a mutated configuration at one path produced the same digest. It is computed,
-not stored, and about 530 hash candidates failed to reproduce it — so it must
-be read from the environment, never derived.
+Fields that were zero or empty in every capture are placed by packing rather
+than confirmed by value — `commission`, `fee` and `external_id` among them.
+One is unresolved and says so in the code: a position record carries an extra
+8-byte numeric slot the package does not expose, so which of two offsets is
+`swap` is undecided.
 
 ## Two failure modes worth knowing
 
 **A silent terminal.** `WaitNamedPipeW` waits only for a pipe instance to
 accept a connection; it says nothing about whether a reply will come. A
-terminal with no broker session accepts the connection and then never answers.
-Every read and write here is bounded by the connect timeout for that reason —
-in a process that owns a venue, a silent stall is worse than a crash, because
-nothing reports it.
+terminal with no broker session accepts and then never answers. Every read and
+write is bounded by the connect timeout for that reason — in a process that
+owns a venue, a silent stall is worse than a crash, because nothing reports it.
 
-**A desynchronised stream.** A reply carries the command id but not the
-symbol, so after an error that leaves bytes in the pipe, a second
-`symbol_info_tick` can decode the *first* symbol's reply cleanly. Any error
-that may leave the stream misaligned poisons the connection; a venue status,
-whose frame was fully read, does not. Reconnect after `Poisoned`.
+**A desynchronised stream.** A reply carries the command id but not the symbol,
+so after an error that leaves bytes in the pipe, a second `symbol_info_tick`
+can decode the *first* symbol's reply cleanly. Any error that may leave the
+stream misaligned poisons the connection; a venue status, whose frame was
+fully read, does not. Reconnect after `Poisoned`.
 
 ## Concurrency
 
 The terminal answers one client at a time. `Client` takes `&mut self` on every
-call, and `PipeTransport` is `Send`, so the intended shape is one worker that
-owns the connection with callers queueing behind it.
+call and `PipeTransport` is `Send`, so the intended shape is one worker owning
+the connection with callers queueing behind it.
 
 ## Testing
 
 ```
-cargo test                     # codec and records, runs anywhere
-cargo test -- --ignored        # needs a terminal on this machine
+cargo test                  # codec, records and structures; runs anywhere
+cargo test -- --ignored     # needs a terminal on this machine
 ```
 
-The live tests serialize themselves, because the terminal is a one-at-a-time
-resource and `cargo test` runs test binaries in parallel.
+Structure tests use **synthetic fixtures only**: a real response carries an
+account number, a server name and a strategy comment, so no captured bytes
+live in this repository. The live tests serialize themselves, because the
+terminal is a one-at-a-time resource and `cargo test` runs binaries in
+parallel.

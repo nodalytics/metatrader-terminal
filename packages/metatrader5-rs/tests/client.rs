@@ -80,3 +80,17 @@ fn a_tick_payload_of_the_wrong_size_is_refused() {
         Err(ClientError::PayloadSize { .. })
     ));
 }
+
+#[test]
+fn credentials_are_refused_on_an_unidentified_server() {
+    // The pipe name is derived by a published rule, so a local process can
+    // create that name first and collect whatever a client sends. A client
+    // built on a bare transport has not identified its server, so a login
+    // must not put a password on the wire.
+    let mut c = Client::with_transport(Fake::new(vec![], 0));
+    let e = c.login(1234, "a-password", "a-server").unwrap_err();
+    assert!(
+        matches!(e, ClientError::ServerNotVerified),
+        "expected a refusal, got {e}"
+    );
+}

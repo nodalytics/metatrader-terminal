@@ -18,7 +18,7 @@ use windows_sys::Win32::Storage::FileSystem::{
     CreateFileW, ReadFile, WriteFile, FILE_FLAG_OVERLAPPED, FILE_GENERIC_READ, FILE_GENERIC_WRITE,
     OPEN_EXISTING, SECURITY_IDENTIFICATION, SECURITY_SQOS_PRESENT,
 };
-use windows_sys::Win32::System::Pipes::WaitNamedPipeW;
+use windows_sys::Win32::System::Pipes::{GetNamedPipeServerProcessId, WaitNamedPipeW};
 use windows_sys::Win32::System::Threading::{CreateEventW, WaitForSingleObject};
 use windows_sys::Win32::System::IO::{CancelIoEx, GetOverlappedResult, OVERLAPPED};
 
@@ -70,6 +70,22 @@ pub struct PipeTransport {
 unsafe impl Send for PipeTransport {}
 
 impl PipeTransport {
+    /// The process id of whatever is serving this pipe.
+    ///
+    /// A pipe name derived from a path is predictable by anyone who knows the
+    /// rule, so a local process can create that name first and collect
+    /// whatever a client sends. Checking the server's identity is what makes
+    /// sending credentials safe.
+    pub fn server_process_id(&self) -> io::Result<u32> {
+        let mut pid: u32 = 0;
+        // SAFETY: self.handle is a live pipe handle; pid is a valid out-param.
+        let ok = unsafe { GetNamedPipeServerProcessId(self.handle, &mut pid) };
+        if ok == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        Ok(pid)
+    }
+
     /// Wait for the pipe to be available, then open it.
     ///
     /// `WaitNamedPipeW` only waits for an instance to accept a connection; it

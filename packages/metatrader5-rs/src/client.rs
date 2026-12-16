@@ -54,6 +54,19 @@ pub enum ClientError {
         expected: usize,
         got: usize,
     },
+    /// The process serving the pipe is not the terminal that was asked for.
+    ///
+    /// The pipe name is derived from a path by a published rule, so another
+    /// local process can create that name first. Credentials are never sent
+    /// to a server whose identity has not been confirmed.
+    ImpostorServer {
+        expected: String,
+        actual: String,
+    },
+
+    /// Credentials were offered on a connection whose server was never
+    /// identified. Connect by terminal path, which verifies it.
+    ServerNotVerified,
     /// An earlier error left unread bytes in the pipe. Every later reply would
     /// be offset by a frame, and a same-command reply would decode cleanly as
     /// the wrong symbol's data, so the connection refuses further use.
@@ -74,6 +87,14 @@ impl std::fmt::Display for ClientError {
             Self::PayloadSize { cmd, expected, got } => {
                 write!(f, "command {cmd} returned {got} bytes, expected {expected}")
             }
+            Self::ImpostorServer { expected, actual } => write!(
+                f,
+                "the pipe is served by {actual}, not the expected {expected}"
+            ),
+            Self::ServerNotVerified => write!(
+                f,
+                "refusing to send credentials to an unidentified pipe server"
+            ),
             Self::Poisoned => write!(
                 f,
                 "connection desynchronised by an earlier error; reconnect"
@@ -104,6 +125,8 @@ type Result<T> = std::result::Result<T, ClientError>;
 pub struct Client<T: Read + Write> {
     transport: T,
     poisoned: bool,
+    /// The terminal whose identity was confirmed, where one was.
+    verified_exe: Option<String>,
 }
 
 impl<T: Read + Write> Client<T> {
@@ -112,6 +135,7 @@ impl<T: Read + Write> Client<T> {
         Self {
             transport,
             poisoned: false,
+            verified_exe: None,
         }
     }
 
@@ -185,6 +209,9 @@ impl<T: Read + Write> Client<T> {
     /// that terminal already holds, and the terminals available to test
     /// against are ones real strategies are attached to.
     pub fn login(&mut self, account: i64, password: &str, server: &str) -> Result<bool> {
+        if self.verified_exe.is_none() {
+            return Err(ClientError::ServerNotVerified);
+        }
         let r = self.call(
             cmd::LOGIN,
             &[
@@ -338,7 +365,7 @@ mod windows_impl {
             let running = crate::terminals::find_running_terminals()
                 .map_err(ClientError::EnumerationUnavailable)?;
             match running.len() {
-                1 => return Self::connect(&running[0].pipe_name, timeout),
+                1 => return Self::connect_to_terminal(&running[0].exe_path, timeout),
                 n if n > 1 => return Err(ClientError::Discovery(n)),
                 _ => {}
             }
@@ -365,8 +392,7 @@ mod windows_impl {
         /// The pipe name is derived from the path, so it is known before the
         /// process exists and the wait is a plain connect retry.
         pub fn launch(exe_path: &str, timeout: Duration) -> Result<Self> {
-            let name = crate::naming::pipe_name_for_terminal(exe_path);
-            if let Ok(c) = Self::connect(&name, timeout) {
+            if let Ok(c) = Self::connect_to_terminal(exe_path, timeout) {
                 return Ok(c);
             }
             std::process::Command::new(exe_path)
@@ -377,7 +403,7 @@ mod windows_impl {
             let deadline = std::time::Instant::now() + timeout;
             let mut last = None;
             while std::time::Instant::now() < deadline {
-                match Self::connect(&name, Duration::from_millis(500)) {
+                match Self::connect_to_terminal(exe_path, Duration::from_millis(500)) {
                     Ok(c) => return Ok(c),
                     Err(e) => last = Some(e),
                 }
@@ -393,7 +419,33 @@ mod windows_impl {
         /// listed there at all. `exe_path` is the Windows-side path to
         /// `terminal64.exe`, extension included.
         pub fn connect_to_terminal(exe_path: &str, timeout: Duration) -> Result<Self> {
-            Self::connect(&crate::naming::pipe_name_for_terminal(exe_path), timeout)
+            let mut c = Self::connect(&crate::naming::pipe_name_for_terminal(exe_path), timeout)?;
+            c.verify_server(exe_path)?;
+            Ok(c)
+        }
+
+        /// Confirm the pipe is served by the terminal at `exe_path`.
+        ///
+        /// The name is derived by a published rule, so another local process
+        /// can create it first and collect whatever is sent. Comparing the
+        /// serving process's own image path closes that: an impostor would
+        /// have to be running from the same path, which is the terminal.
+        fn verify_server(&mut self, exe_path: &str) -> Result<()> {
+            let pid = self
+                .transport
+                .server_process_id()
+                .map_err(ClientError::Io)?;
+            let actual = crate::terminals::image_path(pid)
+                .unwrap_or_else(|| format!("pid {pid}, image unreadable"));
+            if actual.eq_ignore_ascii_case(exe_path) {
+                self.verified_exe = Some(actual);
+                Ok(())
+            } else {
+                Err(ClientError::ImpostorServer {
+                    expected: exe_path.to_string(),
+                    actual,
+                })
+            }
         }
     }
 }

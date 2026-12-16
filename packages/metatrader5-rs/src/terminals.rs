@@ -44,7 +44,7 @@ fn wide_to_string(buf: &[u16]) -> String {
 ///
 /// A terminal running as another user is the ordinary reason this fails, and
 /// it is not an error for our purposes: that terminal is not ours to drive.
-fn image_path(pid: u32) -> Option<String> {
+pub(crate) fn image_path(pid: u32) -> Option<String> {
     // SAFETY: a failed open returns null, which is checked before use.
     let h: HANDLE = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) };
     if h.is_null() {
