@@ -85,19 +85,6 @@ fn structures() -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 
-fn market_depth() -> Result<(), Box<dyn std::error::Error>> {
-    let mut mt5 = Client::connect_auto(Duration::from_secs(5))?;
-    if mt5.market_book_add("EURUSD")? {
-        for level in mt5.market_book_get("EURUSD")? {
-            println!("{:?} {} x {}", level.book_type, level.price, level.volume);
-        }
-        mt5.market_book_release("EURUSD")?;
-    } else {
-        println!("this venue publishes no book");
-    }
-    Ok(())
-}
-
 fn constants_example() {
     assert_eq!(Timeframe::H1.as_u32(), 16385);
     assert_eq!(Timeframe::from_u32(16385), Some(Timeframe::H1));
@@ -130,5 +117,22 @@ fn counts_calculations_and_history() -> Result<(), Box<dyn std::error::Error>> {
     let _margin = mt5.order_calc_margin(OrderType::Buy, "EURUSD", 0.10, tick.ask)?;
     let _profit =
         mt5.order_calc_profit(OrderType::Buy, "EURUSD", 0.10, tick.ask, tick.ask + 0.0010)?;
+    Ok(())
+}
+
+fn market_depth() -> Result<(), Box<dyn std::error::Error>> {
+    let mut mt5 = Client::connect_auto(Duration::from_secs(5))?;
+    mt5.handshake()?;
+
+    let s = mt5.symbol_info("FILUSD")?;
+    if s.ticks_bookdepth > 0 {
+        mt5.symbol_select("FILUSD", true)?;
+        if mt5.market_book_add("FILUSD")? {
+            for level in mt5.market_book_get("FILUSD")? {
+                println!("{:?} {} x {}", level.book_type, level.price, level.volume);
+            }
+            mt5.market_book_release("FILUSD")?;
+        }
+    }
     Ok(())
 }

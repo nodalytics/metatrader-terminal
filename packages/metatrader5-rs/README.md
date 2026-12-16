@@ -104,8 +104,36 @@ for d in mt5.history_deals(now - 86_400, now)? {
 }
 ```
 
-**Market depth.** A venue that publishes no book refuses the subscription,
-which is a `false` rather than an error — so check it instead of assuming.
+**Market depth, where there is any.** Most venues publish a book on few symbols
+or none, so check before building on it. Where this crate was measured, **35 of
+730 symbols served depth - all of them crypto**; every forex, metal, commodity,
+index and synthetic symbol refused. `SymbolInfo::ticks_bookdepth` tells you
+which in advance: it reads 10 on exactly those 35 and 0 on the other 695.
+
+Three things to know, each of which reads as a bug and is not:
+
+- **Select the symbol first.** A subscription for a symbol that is not in
+  Market Watch fails for that reason, not for want of a book.
+- **Acceptance carries no payload.** `market_book_add` succeeds with a status
+  and nothing else; a refusal is status `0xffff_ffff`, reported here as
+  `Ok(false)` rather than an error.
+- **An empty book is a status, not an empty array.** `market_book_get` reports
+  "no depth right now" as `0xffff_fffe`, which this crate returns as an empty
+  `Vec`. Depth is sporadic even on a symbol that serves it, so poll rather than
+  concluding from one read.
+
+```rust
+let s = mt5.symbol_info("FILUSD")?;
+if s.ticks_bookdepth > 0 {
+    mt5.symbol_select("FILUSD", true)?;
+    if mt5.market_book_add("FILUSD")? {
+        for level in mt5.market_book_get("FILUSD")? {
+            println!("{:?} {} x {}", level.book_type, level.price, level.volume);
+        }
+        mt5.market_book_release("FILUSD")?;
+    }
+}
+```
 
 ```rust
 if mt5.market_book_add("EURUSD")? {

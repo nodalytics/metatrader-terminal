@@ -94,3 +94,55 @@ fn credentials_are_refused_on_an_unidentified_server() {
         "expected a refusal, got {e}"
     );
 }
+
+#[test]
+fn a_version_reply_claiming_a_huge_date_does_not_panic() {
+    // The terminal states the date's character count, and the client multiplies
+    // it. On a 64-bit host that product cannot wrap and the length check
+    // already catches it, so this test passes with or without the checked
+    // arithmetic - it pins the behaviour (no date, no panic) rather than
+    // proving the 32-bit fix, which no test on this host can exercise.
+    // frame: length 20, cmd 1, status 1, then version 500, build 6411 and an
+    // impossible character count.
+    let frames = vec![
+        unhex("14000000"),
+        unhex("0100000001000000f40100000b190000ffffffff"),
+    ];
+    let mut c = Client::with_transport(Fake::new(frames, 2));
+    let (version, build, date) = c.version().unwrap();
+    assert_eq!((version, build), (500, 6411));
+    assert_eq!(date, "", "an impossible length should yield no date");
+}
+
+#[test]
+fn a_symbol_with_no_book_is_refused_rather_than_erroring() {
+    // 191 answers a symbol that serves no depth with status 0xffffffff. That is
+    // the venue saying no, not a transport fault, so it must not surface as an
+    // error - and acceptance carries no payload, so a client reading a payload
+    // byte can never report true.
+    let frames = vec![unhex("08000000"), unhex("bf000000ffffffff")];
+    let mut c = Client::with_transport(Fake::new(frames, 2));
+    assert!(
+        !c.market_book_add("EURUSD").unwrap(),
+        "a refusal is Ok(false), not an error"
+    );
+}
+
+#[test]
+fn an_accepted_subscription_reports_true_despite_an_empty_payload() {
+    let frames = vec![unhex("08000000"), unhex("bf00000001000000")];
+    let mut c = Client::with_transport(Fake::new(frames, 2));
+    assert!(
+        c.market_book_add("FILUSD").unwrap(),
+        "status 1 with no payload is acceptance"
+    );
+}
+
+#[test]
+fn no_depth_right_now_reads_as_an_empty_book() {
+    // 193 reports "no book" as status 0xfffffffe rather than a zero-length
+    // array, which a caller should see as an empty book.
+    let frames = vec![unhex("08000000"), unhex("c1000000feffffff")];
+    let mut c = Client::with_transport(Fake::new(frames, 2));
+    assert!(c.market_book_get("EURUSD").unwrap().is_empty());
+}

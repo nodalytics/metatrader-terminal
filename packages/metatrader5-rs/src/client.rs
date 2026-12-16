@@ -30,6 +30,12 @@ const LOGIN_TIMEOUT: Duration = Duration::from_secs(10);
 /// How often to re-read `connected` while waiting.
 const LOGIN_POLL: Duration = Duration::from_millis(50);
 
+/// `market_book_add` refuses a symbol that serves no depth with this status.
+const NO_BOOK_FOR_SYMBOL: u32 = 0xffff_ffff;
+
+/// `market_book_get` reports "no depth right now" with this status.
+const BOOK_EMPTY: u32 = 0xffff_fffe;
+
 /// Command ids, as observed on the wire.
 pub mod cmd {
     pub const HANDSHAKE: u32 = 4;
@@ -175,7 +181,8 @@ impl<T: Read + Write> Client<T> {
         self.poisoned
     }
 
-    fn call(&mut self, cmd: u32, args: &[Arg]) -> Result<Response> {
+    #[doc(hidden)]
+    pub fn call(&mut self, cmd: u32, args: &[Arg]) -> Result<Response> {
         if self.poisoned {
             return Err(ClientError::Poisoned);
         }
@@ -309,7 +316,12 @@ impl<T: Read + Write> Client<T> {
         let version = u32::from_le_bytes(r.payload[0..4].try_into().unwrap());
         let build = u32::from_le_bytes(r.payload[4..8].try_into().unwrap());
         let chars = u32::from_le_bytes(r.payload[8..12].try_into().unwrap()) as usize;
-        let end = 12 + chars * 2;
+        // The terminal states this length; checked, so a bad one cannot wrap
+        // the slice bound on a 32-bit target.
+        let end = chars
+            .checked_mul(2)
+            .and_then(|n| n.checked_add(12))
+            .unwrap_or(usize::MAX);
         let date = if r.payload.len() >= end {
             String::from_utf16_lossy(
                 &r.payload[12..end]
@@ -559,23 +571,48 @@ impl<T: Read + Write> Client<T> {
 
     /// Subscribe to a symbol's depth of market.
     ///
-    /// Returns whether the terminal accepted the subscription. A venue that
-    /// publishes no book refuses it, which is not an error.
+    /// Returns whether the terminal accepted the subscription. Acceptance is
+    /// `status = 1` **with no payload**, and a symbol that serves no book is
+    /// refused with status `0xffff_ffff`, which is not an error.
+    ///
+    /// Most venues publish depth on few symbols or none. Where this was
+    /// measured, 35 of 730 served a book - all of them crypto - and every
+    /// forex, metal, commodity, index and synthetic symbol refused.
+    /// `SymbolInfo::ticks_bookdepth` says which before you ask: it reads 10 on
+    /// exactly those 35 and 0 on the rest.
+    ///
+    /// Select the symbol first. A subscription for a symbol that is not in
+    /// Market Watch fails for that reason rather than for want of a book.
     pub fn market_book_add(&mut self, symbol: &str) -> Result<bool> {
-        let r = self.call(cmd::MARKET_BOOK_ADD, &[Arg::Str(symbol)])?;
-        Ok(r.payload.first().map(|b| *b != 0).unwrap_or(false))
+        self.book_subscription(cmd::MARKET_BOOK_ADD, symbol)
     }
 
     /// Drop a depth-of-market subscription.
     pub fn market_book_release(&mut self, symbol: &str) -> Result<bool> {
-        let r = self.call(cmd::MARKET_BOOK_RELEASE, &[Arg::Str(symbol)])?;
-        Ok(r.payload.first().map(|b| *b != 0).unwrap_or(false))
+        self.book_subscription(cmd::MARKET_BOOK_RELEASE, symbol)
     }
 
-    /// Read the current book. Empty where the venue publishes none.
+    /// Both subscription commands answer with a status and no payload.
+    fn book_subscription(&mut self, cmd: u32, symbol: &str) -> Result<bool> {
+        match self.call(cmd, &[Arg::Str(symbol)]) {
+            Ok(_) => Ok(true),
+            Err(ClientError::Codec(CodecError::Status(NO_BOOK_FOR_SYMBOL))) => Ok(false),
+            Err(e) => Err(e),
+        }
+    }
+
+    /// Read the current book, or an empty one where there is no depth.
+    ///
+    /// The terminal reports "no book right now" as status `0xffff_fffe`
+    /// rather than as a zero-length array, and that arrives whenever the
+    /// symbol is unsubscribed *or* simply has no live depth, so it is reported
+    /// here as an empty book rather than as a transport failure.
     pub fn market_book_get(&mut self, symbol: &str) -> Result<Vec<MqlBookInfo>> {
-        let r = self.call(cmd::MARKET_BOOK_GET, &[Arg::Str(symbol)])?;
-        Ok(decode_book(&r.payload)?)
+        match self.call(cmd::MARKET_BOOK_GET, &[Arg::Str(symbol)]) {
+            Ok(r) => Ok(decode_book(&r.payload)?),
+            Err(ClientError::Codec(CodecError::Status(BOOK_EMPTY))) => Ok(Vec::new()),
+            Err(e) => Err(e),
+        }
     }
 
     /// Ticks from a point in time, up to `count`.
