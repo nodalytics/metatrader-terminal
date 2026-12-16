@@ -8,8 +8,9 @@ use std::io::{Read, Write};
 use crate::codec::{encode_request, read_response, Arg, CodecError, Response};
 use crate::constants::Timeframe;
 use crate::structs::{
-    decode_account_info, decode_deals, decode_orders, decode_positions, decode_terminal_info,
-    AccountInfo, TerminalInfo, TradeDeal, TradeOrder, TradePosition,
+    decode_account_info, decode_deals, decode_orders, decode_positions, decode_symbol_info,
+    decode_terminal_info, AccountInfo, SymbolInfo, TerminalInfo, TradeDeal, TradeOrder,
+    TradePosition,
 };
 use crate::types::{decode_book, decode_rates, MqlBookInfo, MqlRates, MqlTick, RECORD_LEN};
 
@@ -20,9 +21,11 @@ pub mod cmd {
     pub const SYMBOL_INFO_TICK: u32 = 172;
     pub const COPY_TICKS_FROM: u32 = 104;
     pub const COPY_TICKS_RANGE: u32 = 105;
+    pub const LOGIN: u32 = 5;
     pub const POSITIONS_GET: u32 = 121;
     pub const ORDERS_GET: u32 = 131;
     pub const HISTORY_DEALS: u32 = 151;
+    pub const SYMBOL_INFO: u32 = 170;
     pub const TERMINAL_INFO: u32 = 180;
     pub const ACCOUNT_INFO: u32 = 190;
     pub const MARKET_BOOK_ADD: u32 = 191;
@@ -169,6 +172,35 @@ impl<T: Read + Write> Client<T> {
             });
         }
         Ok(MqlTick::from_bytes(&r.payload)?)
+    }
+
+    /// Log the terminal into an account.
+    ///
+    /// Returns whether the terminal accepted the credentials. Note this
+    /// changes which account the *terminal* is attached to, affecting every
+    /// other client of it, so it is not something to call speculatively.
+    ///
+    /// The argument shape comes from a captured frame. It is deliberately not
+    /// exercised against a live terminal: a login displaces whatever session
+    /// that terminal already holds, and the terminals available to test
+    /// against are ones real strategies are attached to.
+    pub fn login(&mut self, account: i64, password: &str, server: &str) -> Result<bool> {
+        let r = self.call(
+            cmd::LOGIN,
+            &[
+                Arg::U32(0),
+                Arg::I64(account),
+                Arg::Str(password),
+                Arg::Str(server),
+            ],
+        )?;
+        Ok(r.status == 1)
+    }
+
+    /// Everything the terminal knows about a symbol.
+    pub fn symbol_info(&mut self, symbol: &str) -> Result<SymbolInfo> {
+        let r = self.call(cmd::SYMBOL_INFO, &[Arg::Str(symbol)])?;
+        Ok(decode_symbol_info(&r.payload)?)
     }
 
     /// The account's state.
@@ -322,6 +354,36 @@ mod windows_impl {
         /// Connect to a named pipe.
         pub fn connect(name: &str, timeout: Duration) -> Result<Self> {
             Ok(Self::with_transport(PipeTransport::connect(name, timeout)?))
+        }
+
+        /// Launch the terminal at `exe_path` if needed, then connect.
+        ///
+        /// This is what the Python package's `initialize(path=...)` does, and
+        /// launching is a local process spawn rather than a protocol
+        /// operation: a terminal already running issues no command at all.
+        ///
+        /// The pipe name is derived from the path, so it is known before the
+        /// process exists and the wait is a plain connect retry.
+        pub fn launch(exe_path: &str, timeout: Duration) -> Result<Self> {
+            let name = crate::naming::pipe_name_for_terminal(exe_path);
+            if let Ok(c) = Self::connect(&name, timeout) {
+                return Ok(c);
+            }
+            std::process::Command::new(exe_path)
+                .spawn()
+                .map_err(ClientError::Io)?;
+            // The terminal opens its pipe some seconds after the process
+            // starts; a connect before then fails rather than waiting.
+            let deadline = std::time::Instant::now() + timeout;
+            let mut last = None;
+            while std::time::Instant::now() < deadline {
+                match Self::connect(&name, Duration::from_millis(500)) {
+                    Ok(c) => return Ok(c),
+                    Err(e) => last = Some(e),
+                }
+                std::thread::sleep(Duration::from_millis(250));
+            }
+            Err(last.unwrap_or(ClientError::Discovery(0)))
         }
 
         /// Connect to the terminal installed at `exe_path`.

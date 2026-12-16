@@ -163,3 +163,31 @@ fn a_string_stops_at_its_nul_and_ignores_the_padding() {
     p[4 + 128 + 10] = b'X';
     assert_eq!(decode_positions(&p).unwrap()[0].symbol, "AB");
 }
+
+#[test]
+fn a_symbol_decodes_from_its_three_blocks() {
+    let mut p = vec![0u8; SYMBOL_INFO_LEN];
+    p[0] = 1; // custom, a single-byte bool
+    p[5] = 1; // select
+    put_u32(&mut p, 67, 12); // spread, inside the integer block
+    put_f64(&mut p, 145, 1.07001); // bid, the first double
+    put_f64(&mut p, 153, 1.07250); // bidhigh
+    put_str(&mut p, 753, 32, "EUR"); // currency_base
+    put_str(&mut p, 2929, 64, "TESTPAIR"); // name is LAST on the wire
+
+    let s = decode_symbol_info(&p).unwrap();
+    assert!(s.custom);
+    assert!(s.select);
+    assert_eq!(s.spread, 12);
+    assert_eq!(s.bid, 1.07001);
+    assert_eq!(s.bidhigh, 1.07250);
+    assert_eq!(s.currency_base, "EUR");
+    assert_eq!(s.name, "TESTPAIR");
+}
+
+#[test]
+fn the_symbol_layout_tiles_its_payload() {
+    // name is the final field and ends exactly at the payload's end; a gap
+    // or an overlap here would mean a wrong buffer width somewhere.
+    assert_eq!(2929 + 64, SYMBOL_INFO_LEN);
+}

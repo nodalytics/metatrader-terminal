@@ -131,3 +131,31 @@ fn the_trade_collections_decode_from_a_live_terminal() {
         ds.len()
     );
 }
+
+#[test]
+#[ignore = "needs a running MT5 terminal"]
+fn a_symbol_decodes_from_a_live_terminal() {
+    let _guard = terminal();
+    let mut c = Client::connect_auto(Duration::from_secs(5)).unwrap();
+    c.handshake().unwrap();
+    let s = c.symbol_info("EURUSD").unwrap();
+
+    assert_eq!(s.name, "EURUSD");
+    assert_eq!(s.currency_base, "EUR");
+    assert_eq!(s.currency_profit, "USD");
+    assert_eq!(s.digits, 5);
+    assert!(s.bid > 0.0 && s.ask >= s.bid, "a live quote is ordered");
+    // The spread field must agree with the quote in the same payload: this
+    // is what proved the alignment rather than any single field matching.
+    let derived = ((s.ask - s.bid) / s.point).round() as u32;
+    assert_eq!(
+        derived, s.spread,
+        "derived spread {derived} should equal the spread field {}",
+        s.spread
+    );
+    assert!(s.volume_min > 0.0, "a tradable symbol has a minimum volume");
+    println!(
+        "live symbol: digits {} spread {} point {}",
+        s.digits, s.spread, s.point
+    );
+}
