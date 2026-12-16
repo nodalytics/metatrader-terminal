@@ -24,12 +24,18 @@ println!("{} {}", account.balance, account.currency);
 
 ## What it covers
 
+Every call the official Python package exposes, less the three whose job Rust
+does another way: `initialize` is `connect_auto`/`launch`, `last_error` is
+`Result`, and `shutdown` is `Drop`.
+
 | Area | |
 |---|---|
-| Quotes and bars | `symbol_info_tick`, `copy_ticks_from`, `copy_ticks_range`, `copy_rates_from_pos` |
+| Quotes and bars | `symbol_info_tick`, `copy_ticks_from`, `copy_ticks_range`, `copy_rates_from_pos`, `copy_rates_from`, `copy_rates_range` |
 | Streaming | `TickStream`, which polls and de-duplicates across the millisecond boundary |
-| Structures | `account_info`, `terminal_info`, `symbol_info` (96 fields), `orders_get`, `positions_get`, `history_deals` |
-| Session | `connect_auto`, `connect_to_terminal`, `launch`, `login` |
+| Structures | `account_info`, `terminal_info`, `symbol_info` (96 fields), `symbols_get`, `orders_get`, `positions_get`, `history_deals`, `history_orders_get` |
+| Counts | `positions_total`, `orders_total`, `symbols_total`, `history_orders_total`, `history_deals_total` |
+| Trading | `order_send`, `order_check`, `order_calc_margin`, `order_calc_profit` |
+| Session | `connect_auto`, `connect_to_terminal`, `launch`, `login`, `version`, `symbol_select` |
 | Market depth | `market_book_add`, `market_book_release`, `market_book_get` |
 | Constants | The terminal's 223 constants, as 8 enums plus `constants::raw` |
 
@@ -185,3 +191,33 @@ Structure tests use synthetic fixtures only: a real response carries an account
 number, a server name and a strategy comment, so no captured bytes live in this
 repository. The live tests serialize themselves, because the terminal is a
 one-at-a-time resource and `cargo test` runs binaries in parallel.
+
+## Counts, calculations and history
+
+A `*_total` command answers with a single `u32`, where its `*_get` counterpart
+answers with every record: 730 symbols is over two megabytes. Ask for the count
+when the count is what you need.
+
+```rust
+let open = mt5.positions_total()?;
+let symbols = mt5.symbols_total()?;
+
+let now = mt5.symbol_info_tick("EURUSD")?.time;
+let month = now - 30 * 24 * 3600;
+let past_orders = mt5.history_orders_get(month, now)?;
+let deals = mt5.history_deals(month, now)?;
+```
+
+Margin and profit can be asked for without building a request at all, which is
+the cheap way to size a position before deciding on one.
+
+```rust
+let margin = mt5.order_calc_margin(OrderType::Buy, "EURUSD", 0.10, tick.ask)?;
+let profit = mt5.order_calc_profit(
+    OrderType::Buy,
+    "EURUSD",
+    0.10,
+    tick.ask,
+    tick.ask + 0.0010,
+)?;
+```

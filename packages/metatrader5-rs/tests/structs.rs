@@ -191,3 +191,32 @@ fn the_symbol_layout_tiles_its_payload() {
     // or an overlap here would mean a wrong buffer width somewhere.
     assert_eq!(2929 + 64, SYMBOL_INFO_LEN);
 }
+
+#[test]
+fn a_symbols_reply_decodes_every_record() {
+    // symbols_get is the heaviest reply in the protocol; what matters is that
+    // the count and the stride agree, since a wrong stride silently returns
+    // the right number of wrong symbols.
+    let mut p = 2u32.to_le_bytes().to_vec();
+    for name in ["AAA", "BBB"] {
+        let mut rec = vec![0u8; SYMBOL_INFO_LEN];
+        for (i, ch) in name.encode_utf16().enumerate() {
+            rec[2929 + i * 2..2931 + i * 2].copy_from_slice(&ch.to_le_bytes());
+        }
+        p.extend_from_slice(&rec);
+    }
+    let out = decode_symbols(&p).unwrap();
+    assert_eq!(out.len(), 2);
+    assert_eq!(out[0].name, "AAA");
+    assert_eq!(
+        out[1].name, "BBB",
+        "the second record read at the wrong stride"
+    );
+}
+
+#[test]
+fn a_symbols_reply_one_byte_short_is_an_error() {
+    let mut p = 1u32.to_le_bytes().to_vec();
+    p.extend_from_slice(&vec![0u8; SYMBOL_INFO_LEN - 1]);
+    assert!(decode_symbols(&p).is_err());
+}

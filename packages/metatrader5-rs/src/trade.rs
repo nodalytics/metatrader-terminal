@@ -10,6 +10,7 @@
 
 use crate::codec::CodecError;
 use crate::constants::{OrderFilling, OrderTime, OrderType, TradeAction};
+use crate::structs::{f64_at, u32_at};
 
 type Result<T> = std::result::Result<T, CodecError>;
 
@@ -183,5 +184,61 @@ pub fn decode_trade_result(p: &[u8]) -> Result<TradeResult> {
         comment: str_at(p, 52, STR_BUF)?,
         request_id: u32_at(116),
         retcode_external: u32_at(120),
+    })
+}
+
+/// Bytes of an `MqlTradeCheckResult` up to the end of its comment.
+///
+/// The reply is 252 bytes, of which the last 136 were zero in every capture.
+pub const TRADE_CHECK_RESULT_LEN: usize = 116;
+
+/// What `order_check` reports: whether the request is valid, and the account
+/// state it *would* leave behind.
+///
+/// The margin figures are projections, not the current account. That is the
+/// point of the call: `margin_free` here is what remains after the trade, so it
+/// differs from `AccountInfo::margin_free` by the margin the trade would take.
+#[derive(Debug, Clone, PartialEq)]
+pub struct TradeCheckResult {
+    /// 0 when the request is valid. Otherwise a `TRADE_RETCODE_*` value.
+    pub retcode: u32,
+    pub balance: f64,
+    pub equity: f64,
+    pub profit: f64,
+    /// Margin the request would require.
+    pub margin: f64,
+    /// Free margin remaining after it.
+    pub margin_free: f64,
+    /// Margin level after it, as a percentage.
+    pub margin_level: f64,
+    pub comment: String,
+}
+
+impl TradeCheckResult {
+    /// Whether the terminal considers the request valid.
+    pub fn is_valid(&self) -> bool {
+        self.retcode == 0
+    }
+}
+
+/// Decode an `order_check` reply.
+///
+/// The offsets were fixed by two internal identities rather than by matching
+/// single fields: `margin_free == balance - margin`, and
+/// `margin_level == equity / margin * 100`. A wrong offset cannot satisfy
+/// either, where one field agreeing with a stated value could be luck.
+pub fn decode_trade_check_result(p: &[u8]) -> Result<TradeCheckResult> {
+    if p.len() < TRADE_CHECK_RESULT_LEN {
+        return Err(CodecError::Truncated);
+    }
+    Ok(TradeCheckResult {
+        retcode: u32_at(p, 0)?,
+        balance: f64_at(p, 4)?,
+        equity: f64_at(p, 12)?,
+        profit: f64_at(p, 20)?,
+        margin: f64_at(p, 28)?,
+        margin_free: f64_at(p, 36)?,
+        margin_level: f64_at(p, 44)?,
+        comment: str_at(p, 52, 64)?,
     })
 }

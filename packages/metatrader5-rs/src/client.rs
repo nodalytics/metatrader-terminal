@@ -7,13 +7,16 @@ use std::io::{Read, Write};
 use std::time::{Duration, Instant};
 
 use crate::codec::{encode_request, read_response, Arg, CodecError, Response};
-use crate::constants::Timeframe;
+use crate::constants::{OrderType, Timeframe};
 use crate::structs::{
     decode_account_info, decode_deals, decode_orders, decode_positions, decode_symbol_info,
-    decode_terminal_info, AccountInfo, SymbolInfo, TerminalInfo, TradeDeal, TradeOrder,
-    TradePosition,
+    decode_symbols, decode_terminal_info, AccountInfo, SymbolInfo, TerminalInfo, TradeDeal,
+    TradeOrder, TradePosition,
 };
-use crate::trade::{decode_trade_result, TradeRequest, TradeResult};
+use crate::trade::{
+    decode_trade_check_result, decode_trade_result, TradeCheckResult, TradeRequest, TradeResult,
+    TRADE_CHECK_RESULT_LEN,
+};
 use crate::types::{decode_book, decode_rates, MqlBookInfo, MqlRates, MqlTick, RECORD_LEN};
 
 /// How long to wait for the terminal to settle before trusting `connected`.
@@ -45,6 +48,19 @@ pub mod cmd {
     pub const ACCOUNT_INFO: u32 = 190;
     pub const MARKET_BOOK_ADD: u32 = 191;
     pub const MARKET_BOOK_RELEASE: u32 = 192;
+    pub const VERSION: u32 = 1;
+    pub const COPY_RATES_FROM: u32 = 106;
+    pub const COPY_RATES_RANGE: u32 = 107;
+    pub const POSITIONS_TOTAL: u32 = 120;
+    pub const ORDERS_TOTAL: u32 = 130;
+    pub const HISTORY_ORDERS_TOTAL: u32 = 140;
+    pub const HISTORY_ORDERS_GET: u32 = 141;
+    pub const HISTORY_DEALS_TOTAL: u32 = 150;
+    pub const ORDER_CALC_MARGIN: u32 = 162;
+    pub const ORDER_CALC_PROFIT: u32 = 163;
+    pub const SYMBOL_SELECT: u32 = 171;
+    pub const SYMBOLS_TOTAL: u32 = 173;
+    pub const SYMBOLS_GET: u32 = 174;
     pub const MARKET_BOOK_GET: u32 = 193;
 }
 
@@ -277,6 +293,203 @@ impl<T: Read + Write> Client<T> {
         }
     }
 
+    /// The terminal's version, build and build date, as `version` reports it.
+    ///
+    /// The reply is a u32 version, a u32 build, then a length-prefixed string -
+    /// 34 bytes for build 6411.
+    pub fn version(&mut self) -> Result<(u32, u32, String)> {
+        let r = self.call(cmd::VERSION, &[Arg::U32(0)])?;
+        if r.payload.len() < 12 {
+            return Err(ClientError::PayloadSize {
+                cmd: cmd::VERSION,
+                expected: 12,
+                got: r.payload.len(),
+            });
+        }
+        let version = u32::from_le_bytes(r.payload[0..4].try_into().unwrap());
+        let build = u32::from_le_bytes(r.payload[4..8].try_into().unwrap());
+        let chars = u32::from_le_bytes(r.payload[8..12].try_into().unwrap()) as usize;
+        let end = 12 + chars * 2;
+        let date = if r.payload.len() >= end {
+            String::from_utf16_lossy(
+                &r.payload[12..end]
+                    .as_chunks::<2>()
+                    .0
+                    .iter()
+                    .map(|&c| u16::from_le_bytes(c))
+                    .collect::<Vec<u16>>(),
+            )
+        } else {
+            String::new()
+        };
+        Ok((version, build, date))
+    }
+
+    /// How many positions are open. Cheaper than `positions_get` when only the
+    /// count is wanted, since that returns 320 bytes per position.
+    pub fn positions_total(&mut self) -> Result<u32> {
+        self.count(cmd::POSITIONS_TOTAL, &[])
+    }
+
+    /// How many orders are working.
+    pub fn orders_total(&mut self) -> Result<u32> {
+        self.count(cmd::ORDERS_TOTAL, &[])
+    }
+
+    /// How many symbols the terminal carries.
+    pub fn symbols_total(&mut self) -> Result<u32> {
+        self.count(cmd::SYMBOLS_TOTAL, &[])
+    }
+
+    /// How many historical orders fall in the interval, in seconds.
+    pub fn history_orders_total(&mut self, from: i64, to: i64) -> Result<u32> {
+        self.count(cmd::HISTORY_ORDERS_TOTAL, &[Arg::I64(from), Arg::I64(to)])
+    }
+
+    /// How many historical deals fall in the interval, in seconds.
+    pub fn history_deals_total(&mut self, from: i64, to: i64) -> Result<u32> {
+        self.count(cmd::HISTORY_DEALS_TOTAL, &[Arg::I64(from), Arg::I64(to)])
+    }
+
+    /// A reply that is one `u32`, as every `*_total` command sends.
+    fn count(&mut self, cmd: u32, args: &[Arg]) -> Result<u32> {
+        let r = self.call(cmd, args)?;
+        if r.payload.len() < 4 {
+            return Err(ClientError::PayloadSize {
+                cmd,
+                expected: 4,
+                got: r.payload.len(),
+            });
+        }
+        Ok(u32::from_le_bytes(r.payload[0..4].try_into().unwrap()))
+    }
+
+    /// Historical orders in the interval, as `TradeOrder` records.
+    ///
+    /// The same 340-byte record `orders_get` returns: a reply of 175 orders
+    /// measured 59,504 bytes, which is 4 + 175 * 340 exactly.
+    pub fn history_orders_get(&mut self, from: i64, to: i64) -> Result<Vec<TradeOrder>> {
+        let r = self.call(cmd::HISTORY_ORDERS_GET, &[Arg::I64(from), Arg::I64(to)])?;
+        decode_orders(&r.payload).map_err(ClientError::Codec)
+    }
+
+    /// Add a symbol to Market Watch, or remove it.
+    ///
+    /// The reply carries no payload, so success is the status alone.
+    pub fn symbol_select(&mut self, symbol: &str, enable: bool) -> Result<()> {
+        self.call(
+            cmd::SYMBOL_SELECT,
+            &[Arg::Str(symbol), Arg::U8(u8::from(enable))],
+        )?;
+        Ok(())
+    }
+
+    /// Margin a position of this size would require.
+    ///
+    /// Cross-checked against `order_check`, which reported the same 1.07 for
+    /// the same request.
+    pub fn order_calc_margin(
+        &mut self,
+        order_type: OrderType,
+        symbol: &str,
+        volume: f64,
+        price: f64,
+    ) -> Result<f64> {
+        self.one_f64(
+            cmd::ORDER_CALC_MARGIN,
+            &[
+                Arg::U32(order_type as u32),
+                Arg::Str(symbol),
+                Arg::F64(volume),
+                Arg::F64(price),
+            ],
+        )
+    }
+
+    /// Profit a position of this size would make between two prices.
+    pub fn order_calc_profit(
+        &mut self,
+        order_type: OrderType,
+        symbol: &str,
+        volume: f64,
+        open: f64,
+        close: f64,
+    ) -> Result<f64> {
+        self.one_f64(
+            cmd::ORDER_CALC_PROFIT,
+            &[
+                Arg::U32(order_type as u32),
+                Arg::Str(symbol),
+                Arg::F64(volume),
+                Arg::F64(open),
+                Arg::F64(close),
+            ],
+        )
+    }
+
+    /// A reply that is one `f64`, as both `order_calc_*` commands send.
+    fn one_f64(&mut self, cmd: u32, args: &[Arg]) -> Result<f64> {
+        let r = self.call(cmd, args)?;
+        if r.payload.len() < 8 {
+            return Err(ClientError::PayloadSize {
+                cmd,
+                expected: 8,
+                got: r.payload.len(),
+            });
+        }
+        Ok(f64::from_le_bytes(r.payload[0..8].try_into().unwrap()))
+    }
+
+    /// Every symbol the terminal carries, with its full `SymbolInfo`.
+    ///
+    /// This is the heaviest call in the protocol: 730 symbols at 2,993 bytes
+    /// each is over two megabytes in one reply. Use `symbols_total` for a
+    /// count, or `symbol_info` for one symbol.
+    pub fn symbols_get(&mut self) -> Result<Vec<SymbolInfo>> {
+        let r = self.call(cmd::SYMBOLS_GET, &[])?;
+        decode_symbols(&r.payload).map_err(ClientError::Codec)
+    }
+
+    /// Bars ending `count` back from a start time, rather than from a position.
+    pub fn copy_rates_from(
+        &mut self,
+        symbol: &str,
+        timeframe: Timeframe,
+        from: i64,
+        count: u32,
+    ) -> Result<Vec<MqlRates>> {
+        let r = self.call(
+            cmd::COPY_RATES_FROM,
+            &[
+                Arg::Str(symbol),
+                Arg::U32(timeframe as u32),
+                Arg::I64(from),
+                Arg::U32(count),
+            ],
+        )?;
+        decode_rates(&r.payload).map_err(ClientError::Codec)
+    }
+
+    /// Bars between two times, in seconds.
+    pub fn copy_rates_range(
+        &mut self,
+        symbol: &str,
+        timeframe: Timeframe,
+        from: i64,
+        to: i64,
+    ) -> Result<Vec<MqlRates>> {
+        let r = self.call(
+            cmd::COPY_RATES_RANGE,
+            &[
+                Arg::Str(symbol),
+                Arg::U32(timeframe as u32),
+                Arg::I64(from),
+                Arg::I64(to),
+            ],
+        )?;
+        decode_rates(&r.payload).map_err(ClientError::Codec)
+    }
+
     /// Place an order.
     ///
     /// A non-success `retcode` is a venue decision, not a transport failure,
@@ -293,24 +506,16 @@ impl<T: Read + Write> Client<T> {
     /// Returns the terminal's return code and its comment. The rest of
     /// `MqlTradeCheckResult` carries margin figures whose layout is not
     /// decoded, so it is not surfaced rather than guessed at.
-    pub fn order_check(&mut self, req: &TradeRequest) -> Result<(u32, String)> {
+    pub fn order_check(&mut self, req: &TradeRequest) -> Result<TradeCheckResult> {
         let r = self.call(cmd::ORDER_CHECK, &[Arg::Raw(&req.encode())])?;
-        if r.payload.len() < 116 {
-            return Err(ClientError::PayloadSize {
+        decode_trade_check_result(&r.payload).map_err(|e| match e {
+            CodecError::Truncated => ClientError::PayloadSize {
                 cmd: cmd::ORDER_CHECK,
-                expected: 116,
+                expected: TRADE_CHECK_RESULT_LEN,
                 got: r.payload.len(),
-            });
-        }
-        let retcode = u32::from_le_bytes(r.payload[0..4].try_into().unwrap());
-        let units: Vec<u16> = r.payload[52..116]
-            .as_chunks::<2>()
-            .0
-            .iter()
-            .map(|&c| u16::from_le_bytes(c))
-            .take_while(|&u| u != 0)
-            .collect();
-        Ok((retcode, String::from_utf16_lossy(&units)))
+            },
+            other => ClientError::Codec(other),
+        })
     }
 
     /// Everything the terminal knows about a symbol.

@@ -195,8 +195,11 @@ fn main() -> Fallible<()> {
                     let r = mt5.order_send(&close)?;
                     println!("  close {} -> {} {}", p.ticket, r.retcode, r.comment);
                 } else {
-                    let (code, msg) = mt5.order_check(&close)?;
-                    println!("  would close {} -> check {} {}", p.ticket, code, msg);
+                    let chk = mt5.order_check(&close)?;
+                    println!(
+                        "  would close {} -> check {} {} (margin {:.2})",
+                        p.ticket, chk.retcode, chk.comment, chk.margin
+                    );
                 }
             }
 
@@ -215,10 +218,10 @@ fn main() -> Fallible<()> {
                     continue;
                 }
             } else {
-                let (code, msg) = mt5.order_check(&req)?;
+                let chk = mt5.order_check(&req)?;
                 println!(
-                    "would {:?} {} @ {} -> check {} {}",
-                    side, volume, price, code, msg
+                    "would {:?} {} @ {} -> check {} {} (margin {:.2}, free after {:.2})",
+                    side, volume, price, chk.retcode, chk.comment, chk.margin, chk.margin_free
                 );
             }
         }

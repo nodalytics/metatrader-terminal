@@ -22,7 +22,7 @@ pub const ORDER_RECORD_LEN: usize = 340;
 pub const POSITION_RECORD_LEN: usize = 320;
 pub const DEAL_RECORD_LEN: usize = 300;
 
-fn u32_at(b: &[u8], off: usize) -> Result<u32> {
+pub(crate) fn u32_at(b: &[u8], off: usize) -> Result<u32> {
     b.get(off..off + 4)
         .map(|s| u32::from_le_bytes(s.try_into().unwrap()))
         .ok_or(CodecError::Truncated)
@@ -40,7 +40,7 @@ fn u64_at(b: &[u8], off: usize) -> Result<u64> {
         .ok_or(CodecError::Truncated)
 }
 
-fn f64_at(b: &[u8], off: usize) -> Result<f64> {
+pub(crate) fn f64_at(b: &[u8], off: usize) -> Result<f64> {
     b.get(off..off + 8)
         .map(|s| f64::from_le_bytes(s.try_into().unwrap()))
         .ok_or(CodecError::Truncated)
@@ -595,4 +595,16 @@ pub fn decode_symbol_info(p: &[u8]) -> Result<SymbolInfo> {
         path: str_at(p, 2673, 256)?,
         name: str_at(p, 2929, 64)?,
     })
+}
+
+/// Decode a `symbols_get` reply: a count, then one `SymbolInfo` per symbol.
+///
+/// This is the largest reply the protocol sends - 730 symbols at 2,993 bytes
+/// each is over two megabytes - so prefer `symbols_total` when only the count
+/// is wanted.
+pub fn decode_symbols(p: &[u8]) -> Result<Vec<SymbolInfo>> {
+    records(p, SYMBOL_INFO_LEN)?
+        .into_iter()
+        .map(decode_symbol_info)
+        .collect()
 }
