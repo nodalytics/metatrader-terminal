@@ -10,6 +10,7 @@ pub mod constants;
 pub mod naming;
 pub mod stream;
 pub mod structs;
+pub mod trade;
 pub mod types;
 
 #[cfg(windows)]

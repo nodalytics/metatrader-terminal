@@ -12,6 +12,7 @@ use crate::structs::{
     decode_terminal_info, AccountInfo, SymbolInfo, TerminalInfo, TradeDeal, TradeOrder,
     TradePosition,
 };
+use crate::trade::{decode_trade_result, TradeRequest, TradeResult};
 use crate::types::{decode_book, decode_rates, MqlBookInfo, MqlRates, MqlTick, RECORD_LEN};
 
 /// Command ids, as observed on the wire.
@@ -25,6 +26,8 @@ pub mod cmd {
     pub const POSITIONS_GET: u32 = 121;
     pub const ORDERS_GET: u32 = 131;
     pub const HISTORY_DEALS: u32 = 151;
+    pub const ORDER_CHECK: u32 = 160;
+    pub const ORDER_SEND: u32 = 161;
     pub const SYMBOL_INFO: u32 = 170;
     pub const TERMINAL_INFO: u32 = 180;
     pub const ACCOUNT_INFO: u32 = 190;
@@ -222,6 +225,42 @@ impl<T: Read + Write> Client<T> {
             ],
         )?;
         Ok(r.status == 1)
+    }
+
+    /// Place an order.
+    ///
+    /// A non-success `retcode` is a venue decision, not a transport failure,
+    /// so it comes back as an `Ok` result to inspect rather than an error.
+    /// `TradeResult::is_done` is the check worth making; 10030 in particular
+    /// means the filling mode was refused, which varies by venue.
+    pub fn order_send(&mut self, req: &TradeRequest) -> Result<TradeResult> {
+        let r = self.call(cmd::ORDER_SEND, &[Arg::Raw(&req.encode())])?;
+        Ok(decode_trade_result(&r.payload)?)
+    }
+
+    /// Validate an order without placing it.
+    ///
+    /// Returns the terminal's return code and its comment. The rest of
+    /// `MqlTradeCheckResult` carries margin figures whose layout is not
+    /// decoded, so it is not surfaced rather than guessed at.
+    pub fn order_check(&mut self, req: &TradeRequest) -> Result<(u32, String)> {
+        let r = self.call(cmd::ORDER_CHECK, &[Arg::Raw(&req.encode())])?;
+        if r.payload.len() < 116 {
+            return Err(ClientError::PayloadSize {
+                cmd: cmd::ORDER_CHECK,
+                expected: 116,
+                got: r.payload.len(),
+            });
+        }
+        let retcode = u32::from_le_bytes(r.payload[0..4].try_into().unwrap());
+        let units: Vec<u16> = r.payload[52..116]
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|&c| u16::from_le_bytes(c))
+            .take_while(|&u| u != 0)
+            .collect();
+        Ok((retcode, String::from_utf16_lossy(&units)))
     }
 
     /// Everything the terminal knows about a symbol.

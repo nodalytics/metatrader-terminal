@@ -9,6 +9,11 @@ pub enum Arg<'a> {
     U32(u32),
     I64(i64),
     Str(&'a str),
+    /// A pre-encoded structure, copied in as-is.
+    ///
+    /// A trade request is a packed 232-byte record rather than a list of
+    /// arguments, so it is built separately and passed through whole.
+    Raw(&'a [u8]),
 }
 
 /// Encode a request, length prefix included, ready to write to the pipe.
@@ -19,6 +24,7 @@ pub fn encode_request(cmd: u32, args: &[Arg]) -> Vec<u8> {
         match arg {
             Arg::U32(v) => payload.extend_from_slice(&v.to_le_bytes()),
             Arg::I64(v) => payload.extend_from_slice(&v.to_le_bytes()),
+            Arg::Raw(b) => payload.extend_from_slice(b),
             Arg::Str(s) => {
                 let units: Vec<u16> = s.encode_utf16().collect();
                 payload.extend_from_slice(&(units.len() as u32).to_le_bytes());

@@ -159,3 +159,73 @@ fn a_symbol_decodes_from_a_live_terminal() {
         s.digits, s.spread, s.point
     );
 }
+
+#[test]
+#[ignore = "needs a running MT5 terminal, and places a real order"]
+fn an_order_round_trip_executes_and_closes() {
+    use metatrader5::constants::OrderType;
+    use metatrader5::trade::TradeRequest;
+
+    let _guard = terminal();
+    let mut c = Client::connect_auto(Duration::from_secs(5)).unwrap();
+    c.handshake().unwrap();
+
+    const PROBE_MAGIC: u64 = 987_654;
+    let sym = c.symbol_info("EURUSD").unwrap();
+    let volume = sym.volume_min;
+
+    // order_check first: it validates the same record without placing it, so a
+    // malformed request fails here rather than at the venue.
+    let tick = c.symbol_info_tick("EURUSD").unwrap();
+    let mut req = TradeRequest::market("EURUSD", OrderType::Buy, volume, tick.ask);
+    req.magic = PROBE_MAGIC;
+    req.comment = "rust round trip".into();
+    let (code, msg) = c.order_check(&req).unwrap();
+    assert_eq!(code, 0, "order_check refused the request: {msg}");
+
+    let sent = c.order_send(&req).unwrap();
+    assert!(
+        sent.is_done(),
+        "order_send returned {} ({})",
+        sent.retcode,
+        sent.comment
+    );
+    assert!(sent.deal > 0, "an executed deal has a ticket");
+    assert_eq!(sent.volume, volume);
+    assert!(sent.price > 0.0);
+
+    // Close it by ticket: this account hedges, so an opposite order without a
+    // ticket opens a second position instead of closing the first.
+    let mine: Vec<_> = c
+        .positions_get()
+        .unwrap()
+        .into_iter()
+        .filter(|p| p.magic == PROBE_MAGIC)
+        .collect();
+    assert_eq!(mine.len(), 1, "exactly the position this test opened");
+
+    let t2 = c.symbol_info_tick("EURUSD").unwrap();
+    let mut close = TradeRequest::close(
+        "EURUSD",
+        mine[0].ticket,
+        OrderType::Sell,
+        mine[0].volume,
+        t2.bid,
+    );
+    close.magic = PROBE_MAGIC;
+    let closed = c.order_send(&close).unwrap();
+    assert!(
+        closed.is_done(),
+        "the close returned {} ({})",
+        closed.retcode,
+        closed.comment
+    );
+
+    let left = c
+        .positions_get()
+        .unwrap()
+        .into_iter()
+        .filter(|p| p.magic == PROBE_MAGIC)
+        .count();
+    assert_eq!(left, 0, "the probe must leave nothing open");
+}
