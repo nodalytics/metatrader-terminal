@@ -1,9 +1,20 @@
 name: Publish metatrader5 to crates.io
 
-# Tag-triggered, never automatic on a merge: publishing a version is
+# Run by hand, never automatic on a merge: publishing a version is
 # irreversible, since crates.io allows yanking but not deletion or reuse.
 #
-#   git tag metatrader5-v0.1.0 && git push origin metatrader5-v0.1.0
+#   gh workflow run publish-crate.yml --ref main -f dry_run=false
+#
+# The version comes from Cargo.toml and this workflow creates the tag itself,
+# after a successful publish. That ordering is the point: a tag cannot name a
+# release that did not happen, and it always lands on the commit that was
+# actually built and published.
+#
+# It used to be the other way round - a pushed tag started the run - and that
+# has a trap worth recording. Actions runs the workflow file AS IT EXISTS AT
+# THE TAGGED REF, so tagging the commit that was published ran the workflow
+# from that commit, which predated the auth change and failed. Tagging an old
+# commit runs an old pipeline.
 #
 # Authentication is the CARGO_REGISTRY_TOKEN repository secret. 0.1.0 was
 # published by hand, because trusted publishing can only be configured on a
@@ -23,12 +34,10 @@ name: Publish metatrader5 to crates.io
 # Every action is pinned to a commit, not a tag. A tag can be moved, and the
 # publish job is the one place in this repository that can push a release.
 on:
-  push:
-    tags: ["metatrader5-v*"]
   workflow_dispatch:
     inputs:
       dry_run:
-        description: "Package and verify without publishing"
+        description: "Package and verify without publishing or tagging"
         type: boolean
         default: true
 
@@ -50,17 +59,6 @@ jobs:
         with:
           components: rustfmt, clippy
           targets: x86_64-pc-windows-gnu
-
-      - name: The tag must match the manifest version
-        if: startsWith(github.ref, 'refs/tags/')
-        run: |
-          manifest=$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2)
-          tag="${GITHUB_REF_NAME#metatrader5-v}"
-          echo "manifest=$manifest tag=$tag"
-          test "$manifest" = "$tag" || {
-            echo "::error::tag $tag does not match Cargo.toml version $manifest"
-            exit 1
-          }
 
       - run: cargo fmt --check
       - run: cargo clippy --all-targets -- -D warnings
@@ -109,16 +107,22 @@ jobs:
   # The only job that can publish, and the only one the secret reaches.
   publish:
     needs: verify
-    if: startsWith(github.ref, 'refs/tags/') && inputs.dry_run != true
+    # No tag check left: there is no tag until this job makes one, and the
+    # condition that used to require one would now never be true.
+    if: inputs.dry_run != true
     runs-on: ubuntu-latest
     # Auto-created on first run. Add required reviewers here: a publish cannot
     # be undone, so a human gate on this environment is the one place to stop
     # a mistaken tag before it becomes permanent.
     environment: crates-io
+    # contents: write is for the tag and the release, nothing else. The verify
+    # job stays read-only and never sees the token.
     permissions:
-      contents: read
+      contents: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
       - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
 
       # crates.io rejects a duplicate version, so without this a re-pushed or
@@ -132,6 +136,7 @@ jobs:
             -H 'User-Agent: metatrader5-publish-workflow' \
             "https://crates.io/api/v1/crates/metatrader5/$version")
           echo "version=$version code=$code"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
           if [ "$code" = "200" ]; then
             echo "::notice::metatrader5 $version is already published; nothing to do"
             echo "skip=true" >> "$GITHUB_OUTPUT"
@@ -148,3 +153,35 @@ jobs:
         run: cargo publish --no-verify
         env:
           CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
+
+      # After the publish, never before. A tag that outlives a failed publish
+      # claims a release that is not on crates.io, and the next person reads
+      # it as one. Skipped when the tag is already there, so a re-run of a
+      # finished release is a no-op rather than a failure.
+      - name: Tag the published commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag="metatrader5-v${{ steps.exists.outputs.version }}"
+          if git ls-remote --exit-code --tags origin "refs/tags/$tag" >/dev/null 2>&1; then
+            echo "::notice::$tag already exists; leaving it alone"
+            exit 0
+          fi
+          git -c user.name='github-actions[bot]' \
+              -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
+              tag -a "$tag" -m "metatrader5 ${{ steps.exists.outputs.version }}"
+          git push origin "$tag"
+          echo "::notice::tagged $GITHUB_SHA as $tag"
+
+      - name: Draft the release notes
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag="metatrader5-v${{ steps.exists.outputs.version }}"
+          if gh release view "$tag" >/dev/null 2>&1; then
+            echo "::notice::release $tag already exists"; exit 0
+          fi
+          gh release create "$tag" \
+            --title "metatrader5 ${{ steps.exists.outputs.version }}" \
+            --notes "https://crates.io/crates/metatrader5/${{ steps.exists.outputs.version }}" \
+            --verify-tag
