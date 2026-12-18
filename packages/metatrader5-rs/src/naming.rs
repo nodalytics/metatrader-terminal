@@ -6,9 +6,11 @@
 //! into Windows CNG — after roughly 530 guessed hash candidates had failed.
 //!
 //! This matters most inside a Wine prefix, where the pipe namespace cannot be
-//! listed at all: `NtOpenFile` on `\??\pipe\` succeeds but
-//! `NtQueryDirectoryFile` returns `STATUS_BAD_DEVICE_TYPE`, so discovery by
-//! enumeration is impossible there and a name must be computed instead.
+//! listed: `NtOpenFile` on `\??\pipe\` succeeds but `NtQueryDirectoryFile`
+//! returns `STATUS_BAD_DEVICE_TYPE`, measured under wine-12.0-rc2. Process
+//! enumeration is a different API and does work there, so this is the fallback
+//! path rather than the only one - but it is the only way to reach a terminal
+//! the process list cannot see.
 //!
 //! Pure computation, so it holds on any platform.
 

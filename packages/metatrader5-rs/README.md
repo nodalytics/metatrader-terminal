@@ -18,11 +18,16 @@ named-pipe protocol directly: no Python, no `MetaTrader5` package, no NumPy.
   other platforms but cannot connect from them - which is what makes the codec
   and record tests runnable anywhere.
   - **A Wine prefix counts**, and is a case this crate handles deliberately.
-    Wine cannot list the pipe namespace at all: `NtOpenFile` on `\??\pipe\`
-    succeeds but `NtQueryDirectoryFile` answers `STATUS_BAD_DEVICE_TYPE`. So
-    discovery by enumeration is impossible there and the name is computed from
-    the terminal's own path instead. Build for Windows and run the binary
-    inside the prefix.
+    Measured under wine-12.0-rc2 against a live terminal with `mt5-wine-probe`:
+    listing the pipe namespace **fails** - `read_dir` on `\\.\pipe\` answers
+    `STATUS_BAD_DEVICE_TYPE` - while **process enumeration works**, and so does
+    connecting, both by a computed name and with the identity check, which
+    needs `OpenProcess`, `GetTokenInformation` and `EqualSid`.
+
+    So `connect_auto` does work in a prefix: it tries the process list first
+    and only falls back to the namespace. What is unavailable there is finding
+    a terminal running as *another user*, which only the namespace scan can
+    see. Build for Windows and run the binary inside the prefix.
 - **A running MT5 terminal, logged in.** `connect_auto` finds one that is
   already running; `launch` takes a path and starts one that is not. A terminal
   that is running but not logged in answers the handshake and then refuses the
