@@ -281,6 +281,44 @@ carries 16408 rather than a round number. `Timeframe::from_u32` is the safe way
 back from a raw value; it answers `None` for the plausible-looking gaps like
 H5 (16389) and H7 (16391), which this terminal refuses.
 
+## Reading an error
+
+A refusal names the call and the code, signed and with the protocol's own name
+for it:
+
+```text
+the terminal refused symbol_select (cmd 171) with -4 (RES_E_NOT_FOUND)
+```
+
+That -4 is the answer to a symbol the terminal does not know - a typo, or a
+trailing space - and it says so rather than printing 4294967292. The same code
+means different things per command, which is why the command is part of the
+message and not decoration.
+
+## Surviving a restart
+
+A broken pipe is ordinary over a long session. `reconnect` opens the connection
+again and repeats the identity check, so a different process now answering at
+the same pipe name is refused exactly as it would be on a first connection:
+
+```rust
+if mt5.is_poisoned() && mt5.can_reconnect() {
+    mt5.reconnect()?;
+}
+```
+
+The new connection is a **new session**: a depth subscription does not survive
+it, and neither does a `login`. A client wrapped around a transport you opened
+yourself answers `Unreconnectable`, because only you know how to rebuild it.
+
+## Forward compatibility
+
+The wire-decoded types and the protocol enums are `#[non_exhaustive]`, so a
+terminal build that adds a property or a deal type is a minor release rather
+than a breaking one. `DealType` is the reason this is not hypothetical: the
+protocol defines dividend, franked-dividend and tax codes that the enum does
+not yet name. `TradeRequest` is deliberately left open, because you build it.
+
 ## Examples
 
 Each is a binary in `src/bin`, and **every one that can trade is a dry run

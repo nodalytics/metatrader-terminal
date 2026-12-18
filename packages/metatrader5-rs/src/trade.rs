@@ -134,6 +134,7 @@ impl TradeRequest {
 }
 
 #[derive(Debug, Clone, PartialEq)]
+#[non_exhaustive]
 pub struct TradeResult {
     pub retcode: u32,
     pub deal: u64,
@@ -199,6 +200,7 @@ pub const TRADE_CHECK_RESULT_LEN: usize = 116;
 /// point of the call: `margin_free` here is what remains after the trade, so it
 /// differs from `AccountInfo::margin_free` by the margin the trade would take.
 #[derive(Debug, Clone, PartialEq)]
+#[non_exhaustive]
 pub struct TradeCheckResult {
     /// 0 when the request is valid. Otherwise a `TRADE_RETCODE_*` value.
     pub retcode: u32,

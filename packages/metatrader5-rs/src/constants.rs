@@ -11,6 +11,7 @@
 ///
 /// Not a plain index: H1 is 1 | 0x4000 and W1 is 1 | 0x8000.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[non_exhaustive]
 pub enum Timeframe {
     /// `TIMEFRAME_M1`
     M1 = 1,
@@ -62,6 +63,29 @@ impl Timeframe {
         self as u32
     }
 
+    /// How long one bar of this timeframe spans.
+    ///
+    /// Nominal for `W1` and `Mn1`: a calendar month is not a fixed length, and
+    /// a live terminal put 31 days between consecutive `Mn1` bars at the time
+    /// of measuring. Treat those two as the scale, not as arithmetic.
+    ///
+    /// Worth having because the encoding does not read as a duration: `D1`
+    /// carries 16408, which is `16384 + 24`, so taking the value for minutes
+    /// makes a daily bar eleven days long.
+    pub fn duration(self) -> std::time::Duration {
+        let v = self as u32;
+        let secs = if v < 16384 {
+            u64::from(v) * 60
+        } else if v < 32768 {
+            u64::from(v - 16384) * 3600
+        } else if v < 49152 {
+            u64::from(v - 32768) * 7 * 86400
+        } else {
+            u64::from(v - 49152) * 31 * 86400
+        };
+        std::time::Duration::from_secs(secs)
+    }
+
     /// Recover a variant, or `None` for a value this crate does not know.
     pub fn from_u32(v: u32) -> Option<Self> {
         match v {
@@ -93,6 +117,7 @@ impl Timeframe {
 
 /// What a trade request asks the venue to do.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[non_exhaustive]
 pub enum TradeAction {
     /// `TRADE_ACTION_DEAL`
     Deal = 1,
@@ -130,6 +155,7 @@ impl TradeAction {
 
 /// The kind of order.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[non_exhaustive]
 pub enum OrderType {
     /// `ORDER_TYPE_BUY`
     Buy = 0,
@@ -178,6 +204,7 @@ impl OrderType {
 ///
 /// A venue that rejects one of these answers retcode 10030.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[non_exhaustive]
 pub enum OrderFilling {
     /// `ORDER_FILLING_FOK`
     Fok = 0,
@@ -209,6 +236,7 @@ impl OrderFilling {
 
 /// How long an order stays live.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[non_exhaustive]
 pub enum OrderTime {
     /// `ORDER_TIME_GTC`
     Gtc = 0,
@@ -240,6 +268,7 @@ impl OrderTime {
 
 /// What a deal did.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[non_exhaustive]
 pub enum DealType {
     /// `DEAL_TYPE_BUY`
     Buy = 0,
@@ -304,6 +333,7 @@ impl DealType {
 
 /// Which way a position faces.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[non_exhaustive]
 pub enum PositionType {
     /// `POSITION_TYPE_BUY`
     Buy = 0,
@@ -329,6 +359,7 @@ impl PositionType {
 
 /// A depth-of-market level's side.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[non_exhaustive]
 pub enum BookTypeRaw {
     /// `BOOK_TYPE_SELL`
     Sell = 1,

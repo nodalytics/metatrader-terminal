@@ -58,3 +58,36 @@ fn only_a_prefix_plus_64_hex_is_a_terminal_pipe() {
     )));
     assert!(!is_terminal_pipe_name("NotTheTerminal"));
 }
+
+#[test]
+fn a_refusal_reads_as_a_signed_code_with_its_meaning() {
+    // What this replaces: "terminal returned status 4294967295". Debugging a
+    // symbol name with a trailing space cost real time because the message
+    // named neither the code nor the call - and 4294967295 is -1, which the
+    // crate already defines as RES_E_FAIL in constants::raw.
+    let msg = CodecError::Status(0xffff_ffff).to_string();
+    assert!(
+        msg.contains("-1"),
+        "a negative status must read as negative: {msg}"
+    );
+    assert!(
+        !msg.contains("4294967295"),
+        "the unsigned form is the confusing one: {msg}"
+    );
+    assert!(
+        msg.contains("RES_E_FAIL"),
+        "name the code the crate knows: {msg}"
+    );
+
+    // The one a nonexistent symbol actually produces.
+    let nf = CodecError::Status(0xffff_fffc).to_string();
+    assert!(nf.contains("-4") && nf.contains("RES_E_NOT_FOUND"), "{nf}");
+
+    // An unknown code must still render, as a signed number.
+    let odd = CodecError::Status(0xffff_f000).to_string();
+    assert!(odd.contains("-4096"), "{odd}");
+
+    // A positive status is not negative-signed.
+    let ok = CodecError::Status(7).to_string();
+    assert!(ok.contains('7') && !ok.contains("-7"), "{ok}");
+}

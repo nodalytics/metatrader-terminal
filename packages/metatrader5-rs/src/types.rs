@@ -6,6 +6,7 @@ use crate::codec::CodecError;
 
 /// One tick, as `MqlTick`.
 #[derive(Debug, Clone, Copy, PartialEq)]
+#[non_exhaustive]
 pub struct MqlTick {
     pub time: i64,
     pub bid: f64,
@@ -19,6 +20,7 @@ pub struct MqlTick {
 
 /// One bar, as `MqlRates`.
 #[derive(Debug, Clone, Copy, PartialEq)]
+#[non_exhaustive]
 pub struct MqlRates {
     pub time: i64,
     pub open: f64,
@@ -138,6 +140,7 @@ pub fn decode_rates(payload: &[u8]) -> Result<Vec<MqlRates>, CodecError> {
 /// order and the packing are observed rather than inferred. Depth is
 /// sporadic even where it is served, so an empty answer is ordinary.
 #[derive(Debug, Clone, Copy, PartialEq)]
+#[non_exhaustive]
 pub struct MqlBookInfo {
     pub book_type: BookType,
     pub price: f64,

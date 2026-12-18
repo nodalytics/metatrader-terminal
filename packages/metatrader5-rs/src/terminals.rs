@@ -30,6 +30,7 @@ const IMAGE: &str = "terminal64.exe";
 
 /// A terminal that is running right now.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct Terminal {
     pub pid: u32,
     /// Full path to `terminal64.exe`, as the process reports it.
@@ -162,10 +163,26 @@ pub(crate) fn runs_as_same_user(pid: u32) -> bool {
     let ours = token_user(unsafe { GetCurrentProcess() });
     match (theirs, ours) {
         (Some(a), Some(b)) => {
-            let sid_a = unsafe { (*(a.as_ptr() as *const TOKEN_USER)).User.Sid };
-            let sid_b = unsafe { (*(b.as_ptr() as *const TOKEN_USER)).User.Sid };
-            // SAFETY: both SIDs point into buffers still owned by a and b.
-            unsafe { EqualSid(sid_a, sid_b) != 0 }
+            // A short buffer would be the kernel reporting a size that does
+            // not cover the struct. Nothing observed does that, but reading
+            // past the end on the credential path is not a risk worth taking.
+            let need = std::mem::size_of::<TOKEN_USER>();
+            if a.len() < need || b.len() < need {
+                return false;
+            }
+            // read_unaligned, not a dereference: these are Vec<u8>, aligned to
+            // 1, and TOKEN_USER holds a pointer so it wants 8. Casting an
+            // under-aligned pointer and dereferencing it is undefined even
+            // where the hardware tolerates it, and an optimiser is entitled to
+            // act on that.
+            // SAFETY: each buffer is at least size_of::<TOKEN_USER>() long, as
+            // just checked, and read_unaligned imposes no alignment.
+            let tu_a = unsafe { std::ptr::read_unaligned(a.as_ptr().cast::<TOKEN_USER>()) };
+            // SAFETY: as above, for b.
+            let tu_b = unsafe { std::ptr::read_unaligned(b.as_ptr().cast::<TOKEN_USER>()) };
+            // SAFETY: both SIDs point into buffers still owned by a and b,
+            // which outlive this call.
+            unsafe { EqualSid(tu_a.User.Sid, tu_b.User.Sid) != 0 }
         }
         _ => false,
     }
