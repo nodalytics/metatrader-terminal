@@ -5,14 +5,20 @@ name: Publish metatrader5 to crates.io
 #
 #   git tag metatrader5-v0.1.0 && git push origin metatrader5-v0.1.0
 #
-# Authentication is crates.io trusted publishing (OIDC), so there is no
-# long-lived token to leak. It needs the repository linked as a trusted
-# publisher in the crates.io settings for this crate, naming this workflow
-# file and the crates-io environment.
+# Authentication is the CARGO_REGISTRY_TOKEN repository secret. 0.1.0 was
+# published by hand, because trusted publishing can only be configured on a
+# crate that already exists - that is no longer true, so this workflow SHOULD
+# move to OIDC:
 #
-# The FIRST release cannot go this way: trusted publishing can only be
-# configured on a crate that already exists, so version 0.1.0 is published by
-# hand and every later version by this workflow.
+#   1. crates.io -> metatrader5 -> Settings -> Trusted Publishing -> add this
+#      repository, this workflow file, and the crates-io environment
+#   2. restore `permissions: id-token: write` and the
+#      rust-lang/crates-io-auth-action step on the publish job
+#   3. delete the CARGO_REGISTRY_TOKEN secret
+#
+# A stored publish token is a long-lived credential that can push any version
+# of any crate the owner controls; an OIDC token lasts minutes and cannot
+# leak from a secret store. The token is here because it works today.
 #
 # Every action is pinned to a commit, not a tag. A tag can be moved, and the
 # publish job is the one place in this repository that can push a release.
@@ -100,25 +106,45 @@ jobs:
 
       - run: cargo package
 
-  # The only job that can publish, and the only one granted id-token.
+  # The only job that can publish, and the only one the secret reaches.
   publish:
     needs: verify
     if: startsWith(github.ref, 'refs/tags/') && inputs.dry_run != true
     runs-on: ubuntu-latest
+    # Auto-created on first run. Add required reviewers here: a publish cannot
+    # be undone, so a human gate on this environment is the one place to stop
+    # a mistaken tag before it becomes permanent.
     environment: crates-io
     permissions:
       contents: read
-      id-token: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
 
-      - name: Mint a short-lived crates.io token
-        id: auth
-        uses: rust-lang/crates-io-auth-action@3268eb413133e2960fa4ae0e963ca76380c54cd9 # v1
+      # crates.io rejects a duplicate version, so without this a re-pushed or
+      # moved tag fails the run and sends a failure for work that was already
+      # done correctly. Skipping is the honest outcome: the version is up.
+      - name: Skip a version already on crates.io
+        id: exists
+        run: |
+          version=$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2)
+          code=$(curl -sS -o /dev/null -w '%{http_code}' \
+            -H 'User-Agent: metatrader5-publish-workflow' \
+            "https://crates.io/api/v1/crates/metatrader5/$version")
+          echo "version=$version code=$code"
+          if [ "$code" = "200" ]; then
+            echo "::notice::metatrader5 $version is already published; nothing to do"
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+          elif [ "$code" = "404" ]; then
+            echo "skip=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "::error::crates.io answered $code; refusing to guess"
+            exit 1
+          fi
 
       # --no-verify: the verify job already built, tested and packaged this
       # exact commit.
-      - run: cargo publish --no-verify
+      - if: steps.exists.outputs.skip != 'true'
+        run: cargo publish --no-verify
         env:
-          CARGO_REGISTRY_TOKEN: ${{ steps.auth.outputs.token }}
+          CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
