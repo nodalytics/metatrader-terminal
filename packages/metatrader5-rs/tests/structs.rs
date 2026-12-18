@@ -244,3 +244,43 @@ fn a_position_reads_swap_from_the_slot_that_carries_it() {
     assert_eq!(ps[0].swap, -0.11, "swap comes from offset 112, not 104");
     assert_eq!(ps[0].profit, 5.44);
 }
+
+#[test]
+fn a_record_longer_than_this_crate_expects_is_an_error() {
+    // The failure this prevents is the worst shape a trading client has: not a
+    // crash and not an error, but a position whose ticket, volume and profit
+    // all read zero because every record after the first was sliced at a stale
+    // offset. A flatten-by-ticket routine then targets ticket 0, and a risk
+    // check reads a live position as flat.
+    //
+    // A terminal build that adds one field to the record is all it takes. The
+    // count still agrees; only the stride has moved. ClientError::PayloadSize
+    // already states this principle - "decoding it would invent plausible
+    // data" - and it must hold for arrays too, not just single structures.
+    let grown = POSITION_RECORD_LEN + 8;
+    let mut p = vec![0u8; 4 + 2 * grown];
+    put_u32(&mut p, 0, 2);
+    // A ticket in each record, at the offset the GROWN layout would use.
+    put_u64(&mut p, 4, 9000);
+    put_u64(&mut p, 4 + grown, 9001);
+
+    let err = decode_positions(&p);
+    assert!(
+        err.is_err(),
+        "a body that is not exactly count x record_len must be refused, but it \
+         decoded to {:?}",
+        err.map(|v| v.iter().map(|p| p.ticket).collect::<Vec<_>>())
+    );
+}
+
+#[test]
+fn a_count_that_under_reports_the_body_is_an_error() {
+    // The same check from the other side: a count of 1 against two records in
+    // the body would silently drop the second.
+    let mut p = vec![0u8; 4 + 2 * POSITION_RECORD_LEN];
+    put_u32(&mut p, 0, 1);
+    assert!(
+        decode_positions(&p).is_err(),
+        "a short count must not drop records"
+    );
+}

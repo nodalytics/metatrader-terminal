@@ -73,7 +73,15 @@ fn records(payload: &[u8], record_len: usize) -> Result<Vec<&[u8]>> {
     let needed = count
         .checked_mul(record_len)
         .ok_or(CodecError::TooLarge(count))?;
-    if body.len() < needed {
+    // Exactly, not at least. A build that adds a field to the record leaves the
+    // count agreeing and only the stride moved, so a `<` check decodes every
+    // record after the first from a stale offset and returns Ok - a position
+    // whose ticket, volume and profit all read zero. ClientError::PayloadSize
+    // states the principle for single structures ("decoding it would invent
+    // plausible data"); an array of them is the case where it costs most.
+    // Measured against a real reply: 175 orders arrived as 4 + 175 x 340 bytes
+    // exactly, so the terminal does not pad.
+    if body.len() != needed {
         return Err(CodecError::Truncated);
     }
     Ok(body[..needed].chunks_exact(record_len).collect())

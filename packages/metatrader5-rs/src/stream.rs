@@ -2,7 +2,7 @@
 //!
 //! The terminal never pushes: after a handshake it sends nothing unasked, and
 //! there is no subscribe. What it does offer is a cursor — `copy_ticks_from`
-//! returns every tick since a timestamp — and a round trip costing about 7µs,
+//! returns every tick since a timestamp — and a round trip costing about 10µs,
 //! so a poller can be exhaustive rather than a sampler.
 //!
 //! Polling `symbol_info_tick` instead would sample: any tick arriving between

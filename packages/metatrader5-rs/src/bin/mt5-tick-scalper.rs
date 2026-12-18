@@ -2,11 +2,11 @@
 //! the terminal publishes, with no bar boundary to wait for.
 //!
 //! ```text
-//! cargo run --release --bin tick-scalper                 # dry run, places nothing
-//! MT5_LIVE=1 cargo run --release --bin tick-scalper      # places real orders
+//! cargo run --release --bin mt5-tick-scalper                 # dry run, places nothing
+//! MT5_LIVE=1 cargo run --release --bin mt5-tick-scalper      # places real orders
 //! ```
 //!
-//! **A dry run is the default on purpose**, as in `sma-crossover`: the whole
+//! **A dry run is the default on purpose**, as in `mt5-sma-crossover`: the whole
 //! path runs and `order_check` stands in for `order_send`.
 //!
 //! ## Read this before trading it
