@@ -32,9 +32,11 @@ An EA used to cover the gap - `OnTick` is a real callback inside the terminal
 chart per symbol, or a hand-written socket protocol. See `docs/tick-feed.md`.
 
 Two things a consumer should know. A pass emits **as many frames as there were
-ticks**, not at most one per symbol, so bursts are normal. And there is **no
-change filter**: an identical quote at a later timestamp is a second real tick
-at that price, which is how volume at a level accumulates.
+ticks**, not at most one per symbol, so bursts are normal. And the change
+filter is gone: it keyed on `(bid, ask, time_msc)`, so it never dropped a
+genuinely new tick - it suppressed *re-sends of the same tick*, which is what
+a sampler produces when polled faster than the feed moves. The cursor does
+that job exactly, so a tick cannot be sent twice and none is withheld.
 
 **`source=poll` is on every frame.** `require=ea` is refused rather than
 quietly served, because a consumer that asked for a push and silently got a
