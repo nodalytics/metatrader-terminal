@@ -202,11 +202,30 @@ can decode the *first* symbol's reply cleanly. Any error that may leave the
 stream misaligned poisons the connection; a venue status, whose frame was
 fully read, does not. Reconnect after `Poisoned`.
 
-## Concurrency
+## Concurrency, and why there is nothing to gain from it
 
-The terminal answers one client at a time. `Client` takes `&mut self` on every
-call and `PipeTransport` is `Send`, so the intended shape is one worker owning
-the connection with callers queueing behind it.
+One connection is the fastest configuration. Opening more does not raise
+throughput, and the extra connections are not refused either - measured against
+one terminal, calling `symbol_info_tick` in a tight loop:
+
+| connections | calls/s | errors |
+|---|---|---|
+| **1** | **99,558** | 0 |
+| 2 | 76,092 | 0 |
+| 4 | 84,213 | 0 |
+| 8 | 81,036 | 0 |
+
+So the terminal serialises the work whatever you do, and a connection pool,
+rayon or an async runtime can only add contention to a queue that already
+exists. `Client` takes `&mut self` on every call and `PipeTransport` is `Send`:
+one worker owning the connection, with callers queueing behind it, is both the
+intended shape and the fast one.
+
+Put the figure next to the data rate before optimising anything. One call costs
+about 10 microseconds, and quotes arrive 0.8 to 9 times a second - one every
+112 ms on the busiest instrument measured, 1,176 ms on a quiet major. The client
+is four orders of magnitude faster than the feed it reads, so reaction time is
+set by the venue, not by this crate.
 
 ## Testing
 
@@ -217,8 +236,29 @@ cargo test -- --ignored     # needs a terminal on this machine
 
 Structure tests use synthetic fixtures only: a real response carries an account
 number, a server name and a strategy comment, so no captured bytes live in this
-repository. The live tests serialize themselves, because the terminal is a
-one-at-a-time resource and `cargo test` runs binaries in parallel.
+repository. The live tests serialize themselves, because the terminal serialises
+anyway and `cargo test` runs binaries in parallel.
+
+## Examples
+
+Each is a binary in `src/bin`, and **every one that can trade is a dry run
+until `MT5_LIVE=1`** - the whole path runs and `order_check` stands in for
+`order_send`, because an example that trades the moment it is run is a trap.
+
+| binary | what it shows |
+|---|---|
+| `mt5-probe` | discovery, handshake, and a tick: the shortest path to "it works" |
+| `tick-stream` | `TickStream` against `copy_ticks_range`, proving it misses nothing |
+| `sma-crossover` | the shape of a strategy: history, a signal, an order, repeat |
+| `tick-scalper` | trading from the tick stream, with a cost guard |
+| `scalp-timeframes` | M1 to M5 together, with a cost table per clock |
+
+The last two measure what a round trip costs before they trade, and refuse when
+the arithmetic does not work. On the venue they were written against it does
+not: a round trip costs **678% to 800% of one tick's move**, and 37% to 114% of
+a median bar's range on the clocks a scalp would use. Both numbers are printed,
+and both guards are tunable, so you can see your own venue's figures rather than
+trusting these.
 
 ## Counts, calculations and history
 

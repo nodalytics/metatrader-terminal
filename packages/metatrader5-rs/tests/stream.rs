@@ -175,3 +175,35 @@ fn a_later_tick_in_the_same_millisecond_is_not_mistaken_for_a_duplicate() {
     );
     assert_eq!(second[0].volume, 7, "and it is the one with the new volume");
 }
+
+#[test]
+fn the_stream_lends_its_connection_without_being_consumed() {
+    // A tick strategy must poll ticks AND send orders on the same connection.
+    // into_client() consumes the stream, so without a borrow a strategy would
+    // have to tear the stream down to place an order - losing the
+    // de-duplication state that stops the next poll re-emitting ticks it has
+    // already acted on - then rebuild it.
+    let s = Scripted::new(vec![
+        ticks_reply(&[tick(5000, 1.07)]),
+        // A symbols_total reply (cmd 173, status 1, count 180), made through
+        // the borrowed connection after the poll.
+        "ad00000001000000b4000000".to_string(),
+    ]);
+    let mut stream = TickStream::new(Client::with_transport(s), "EURUSD", 5000);
+
+    let first = stream.poll().expect("the stream polls");
+    assert_eq!(first.len(), 1, "one tick arrives");
+
+    let total = stream
+        .client_mut()
+        .symbols_total()
+        .expect("a call through the borrowed connection");
+    assert_eq!(total, 180);
+
+    // The borrow has ended and the stream is intact.
+    assert_eq!(
+        stream.cursor_msc(),
+        5000,
+        "lending the connection leaves the cursor where it was"
+    );
+}
