@@ -88,6 +88,7 @@ fn records(payload: &[u8], record_len: usize) -> Result<Vec<&[u8]>> {
 }
 
 #[derive(Debug, Clone, PartialEq)]
+#[non_exhaustive]
 pub struct AccountInfo {
     pub login: i64,
     pub trade_mode: u32,
@@ -157,6 +158,7 @@ pub fn decode_account_info(p: &[u8]) -> Result<AccountInfo> {
 }
 
 #[derive(Debug, Clone, PartialEq)]
+#[non_exhaustive]
 pub struct TerminalInfo {
     pub build: u32,
     pub community_account: bool,
@@ -216,6 +218,7 @@ pub fn decode_terminal_info(p: &[u8]) -> Result<TerminalInfo> {
 }
 
 #[derive(Debug, Clone, PartialEq)]
+#[non_exhaustive]
 pub struct TradeOrder {
     pub ticket: u64,
     pub time_setup: i64,
@@ -280,6 +283,7 @@ pub fn decode_orders(p: &[u8]) -> Result<Vec<TradeOrder>> {
 }
 
 #[derive(Debug, Clone, PartialEq)]
+#[non_exhaustive]
 pub struct TradePosition {
     pub ticket: u64,
     pub time: i64,
@@ -339,6 +343,7 @@ pub fn decode_positions(p: &[u8]) -> Result<Vec<TradePosition>> {
 }
 
 #[derive(Debug, Clone, PartialEq)]
+#[non_exhaustive]
 pub struct TradeDeal {
     pub ticket: u64,
     pub order: u64,
@@ -403,6 +408,7 @@ pub const SYMBOL_INFO_LEN: usize = 2993;
 /// region they share and the power-of-two widths every other buffer uses.
 /// A symbol that populates one of them would confirm the split.
 #[derive(Debug, Clone, PartialEq)]
+#[non_exhaustive]
 pub struct SymbolInfo {
     pub custom: bool,
     pub chart_mode: u32,

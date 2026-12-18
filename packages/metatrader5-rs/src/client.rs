@@ -72,6 +72,7 @@ pub mod cmd {
 
 /// What can go wrong talking to the terminal.
 #[derive(Debug)]
+#[non_exhaustive]
 pub enum ClientError {
     /// No terminal pipe was found, or more than one was.
     Discovery(usize),
@@ -83,6 +84,18 @@ pub enum ClientError {
     Mismatch {
         sent: u32,
         got: u32,
+    },
+    /// `reconnect` was called on a client wrapped around a caller's own
+    /// transport, which this crate has no way to rebuild.
+    Unreconnectable,
+    /// The terminal refused a command, naming which one.
+    ///
+    /// The same status means different things per command - a symbol with no
+    /// depth and a symbol that does not exist both answer `market_book_add`
+    /// with -1 - so the command is part of the diagnosis, not decoration.
+    Refused {
+        cmd: u32,
+        status: u32,
     },
     /// A reply carried a payload of the wrong size for its type, which means
     /// the record layout changed and decoding it would invent plausible data.
@@ -121,6 +134,25 @@ impl std::fmt::Display for ClientError {
                 write!(f, "cannot list pipes here ({e}); supply a pipe name")
             }
             Self::Mismatch { sent, got } => write!(f, "sent command {sent}, got {got}"),
+            Self::Unreconnectable => write!(
+                f,
+                "this client wraps a transport it did not open, so it cannot reopen it"
+            ),
+            Self::Refused { cmd, status } => {
+                let call = cmd_name(*cmd).unwrap_or("an unknown command");
+                match crate::codec::status_name(*status) {
+                    Some(name) => write!(
+                        f,
+                        "the terminal refused {call} (cmd {cmd}) with {} ({name})",
+                        *status as i32
+                    ),
+                    None => write!(
+                        f,
+                        "the terminal refused {call} (cmd {cmd}) with status {}",
+                        *status as i32
+                    ),
+                }
+            }
             Self::PayloadSize { cmd, expected, got } => {
                 write!(f, "command {cmd} returned {got} bytes, expected {expected}")
             }
@@ -164,6 +196,10 @@ pub struct Client<T: Read + Write> {
     poisoned: bool,
     /// The terminal whose identity was confirmed, where one was.
     verified_exe: Option<String>,
+    /// How to open this connection again, for clients that opened it
+    /// themselves. A caller who supplied their own transport keeps the job of
+    /// rebuilding it, because only they know how.
+    reopen: Option<(String, Duration)>,
 }
 
 impl<T: Read + Write> Client<T> {
@@ -173,7 +209,25 @@ impl<T: Read + Write> Client<T> {
             transport,
             poisoned: false,
             verified_exe: None,
+            reopen: None,
         }
+    }
+
+    /// Whether this connection knows how to reopen itself.
+    ///
+    /// True for one opened by `connect`, `connect_auto`, `launch` or
+    /// `connect_to_terminal`; false for one wrapped around a caller's own
+    /// transport, which only they can rebuild.
+    pub fn can_reconnect(&self) -> bool {
+        self.reopen.is_some()
+    }
+
+    /// The terminal whose identity was confirmed, if any.
+    ///
+    /// `login` refuses an unverified connection, so a caller can ask before
+    /// risking credentials rather than learning from the refusal.
+    pub fn verified_terminal(&self) -> Option<&str> {
+        self.verified_exe.as_deref()
     }
 
     /// Whether an earlier error left the stream misaligned.
@@ -191,8 +245,11 @@ impl<T: Read + Write> Client<T> {
         // from, because the frame was fully consumed before it was rejected.
         match self.exchange(cmd, args) {
             Ok(r) => Ok(r),
-            Err(ClientError::Codec(CodecError::Status(s))) => {
-                Err(ClientError::Codec(CodecError::Status(s)))
+            // A venue status is the one error safe to continue from, because
+            // the frame was fully consumed before it was rejected. Attach the
+            // command on the way out: this is the only place that knows it.
+            Err(ClientError::Codec(CodecError::Status(status))) => {
+                Err(ClientError::Refused { cmd, status })
             }
             Err(e) => {
                 self.poisoned = true;
@@ -596,7 +653,10 @@ impl<T: Read + Write> Client<T> {
     fn book_subscription(&mut self, cmd: u32, symbol: &str) -> Result<bool> {
         match self.call(cmd, &[Arg::Str(symbol)]) {
             Ok(_) => Ok(true),
-            Err(ClientError::Codec(CodecError::Status(NO_BOOK_FOR_SYMBOL))) => Ok(false),
+            Err(ClientError::Refused {
+                status: NO_BOOK_FOR_SYMBOL,
+                ..
+            }) => Ok(false),
             Err(e) => Err(e),
         }
     }
@@ -610,7 +670,9 @@ impl<T: Read + Write> Client<T> {
     pub fn market_book_get(&mut self, symbol: &str) -> Result<Vec<MqlBookInfo>> {
         match self.call(cmd::MARKET_BOOK_GET, &[Arg::Str(symbol)]) {
             Ok(r) => Ok(decode_book(&r.payload)?),
-            Err(ClientError::Codec(CodecError::Status(BOOK_EMPTY))) => Ok(Vec::new()),
+            Err(ClientError::Refused {
+                status: BOOK_EMPTY, ..
+            }) => Ok(Vec::new()),
             Err(e) => Err(e),
         }
     }
@@ -715,7 +777,9 @@ mod windows_impl {
 
         /// Connect to a named pipe.
         pub fn connect(name: &str, timeout: Duration) -> Result<Self> {
-            Ok(Self::with_transport(PipeTransport::connect(name, timeout)?))
+            let mut c = Self::with_transport(PipeTransport::connect(name, timeout)?);
+            c.reopen = Some((name.to_string(), timeout));
+            Ok(c)
         }
 
         /// Launch the terminal at `exe_path` if needed, then connect.
@@ -759,6 +823,38 @@ mod windows_impl {
             Ok(c)
         }
 
+        /// Open the connection again, after the terminal restarted or the
+        /// stream was left misaligned.
+        ///
+        /// A long-running strategy needs this: a broken pipe is ordinary over
+        /// hours, and before this the only error message telling a caller to
+        /// "reconnect" gave them no way to do it - the process had to exit.
+        ///
+        /// The identity check is repeated, so a terminal replaced by another
+        /// process at the same pipe name is refused exactly as it would be on
+        /// a first connection. Returns `Unreconnectable` for a client built
+        /// from a caller's own transport, since only they know how to rebuild
+        /// one.
+        ///
+        /// On success the connection is fresh and unpoisoned, but it is a NEW
+        /// session: anything session-scoped must be redone. In particular a
+        /// market-depth subscription does not survive, and a `login` does not
+        /// either.
+        pub fn reconnect(&mut self) -> Result<()> {
+            let Some((name, timeout)) = self.reopen.clone() else {
+                return Err(ClientError::Unreconnectable);
+            };
+            let fresh = PipeTransport::connect(&name, timeout)?;
+            self.transport = fresh;
+            self.poisoned = false;
+            // Re-verify rather than trusting the previous session's result:
+            // the process behind this name may not be the one that was there.
+            if let Some(exe) = self.verified_exe.take() {
+                self.verify_server(&exe)?;
+            }
+            Ok(())
+        }
+
         /// Confirm the pipe is served by the terminal at `exe_path`.
         ///
         /// The name is derived by a published rule, so another local process
@@ -783,6 +879,48 @@ mod windows_impl {
             }
         }
     }
+}
+
+/// The method name behind a command number, so an error can say what failed.
+///
+/// Without this a refusal reads as a bare status with no indication of which
+/// call produced it, which is most of the difficulty in diagnosing one: the
+/// same code means different things per command, and several calls in a row
+/// can fail for unrelated reasons.
+pub fn cmd_name(cmd: u32) -> Option<&'static str> {
+    Some(match cmd {
+        1 => "version",
+        4 => "handshake",
+        5 => "login",
+        104 => "copy_ticks_from",
+        105 => "copy_ticks_range",
+        106 => "copy_rates_from",
+        107 => "copy_rates_range",
+        108 => "copy_rates_from_pos",
+        120 => "positions_total",
+        121 => "positions_get",
+        130 => "orders_total",
+        131 => "orders_get",
+        140 => "history_orders_total",
+        141 => "history_orders_get",
+        150 => "history_deals_total",
+        151 => "history_deals",
+        160 => "order_check",
+        161 => "order_send",
+        162 => "order_calc_margin",
+        163 => "order_calc_profit",
+        170 => "symbol_info",
+        171 => "symbol_select",
+        172 => "symbol_info_tick",
+        173 => "symbols_total",
+        174 => "symbols_get",
+        180 => "terminal_info",
+        190 => "account_info",
+        191 => "market_book_add",
+        192 => "market_book_release",
+        193 => "market_book_get",
+        _ => return None,
+    })
 }
 
 /// Decode a `[u32 count][count x MqlTick]` payload.

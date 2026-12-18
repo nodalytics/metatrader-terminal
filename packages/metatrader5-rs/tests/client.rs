@@ -146,3 +146,29 @@ fn no_depth_right_now_reads_as_an_empty_book() {
     let mut c = Client::with_transport(Fake::new(frames, 2));
     assert!(c.market_book_get("EURUSD").unwrap().is_empty());
 }
+
+#[test]
+fn the_prelude_carries_what_a_strategy_needs() {
+    // A compile-time check that the prelude is sufficient on its own: if one
+    // of these stops being re-exported, this stops building.
+    use metatrader5::prelude::*;
+
+    let _: Duration = Timeframe::M5.duration();
+    let _ = TradeRequest::market("EURUSD", OrderType::Buy, 0.01, 1.07);
+    let _: fn(u32) -> Option<Timeframe> = Timeframe::from_u32;
+    // Named so a caller can match on a refusal without hunting for the module.
+    fn _takes_errors(_: ClientError, _: CodecError) {}
+}
+
+#[test]
+fn a_client_over_a_borrowed_transport_says_it_cannot_reconnect() {
+    // The crate tells a caller to "reconnect" when the stream desynchronises.
+    // One built from a caller's own transport cannot, and must say so rather
+    // than appearing to succeed.
+    let c = Client::with_transport(Fake::new(vec![], 0));
+    assert!(
+        !c.can_reconnect(),
+        "a wrapped transport is not one this crate can reopen"
+    );
+    assert_eq!(c.verified_terminal(), None, "nothing was verified");
+}

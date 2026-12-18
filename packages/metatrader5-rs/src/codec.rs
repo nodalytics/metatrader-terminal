@@ -5,6 +5,8 @@
 //! code units, not bytes.
 
 /// One argument in a request.
+#[derive(Debug, Clone, PartialEq)]
+#[non_exhaustive]
 pub enum Arg<'a> {
     U32(u32),
     I64(i64),
@@ -47,6 +49,7 @@ pub fn encode_request(cmd: u32, args: &[Arg]) -> Vec<u8> {
 
 /// What a response carries once its framing is stripped.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct Response {
     pub cmd: u32,
     pub status: u32,
@@ -55,6 +58,7 @@ pub struct Response {
 
 /// Why a frame could not be read or decoded.
 #[derive(Debug)]
+#[non_exhaustive]
 pub enum CodecError {
     /// A frame ended before its header was complete.
     Short,
@@ -67,11 +71,42 @@ pub enum CodecError {
     Io(std::io::Error),
 }
 
+/// The name the protocol gives a status code, where it has one.
+///
+/// The terminal's statuses are negative `i32`s, so the raw `u32` reads as
+/// 4294967295 for what is -1. Naming them matters more than it looks: a symbol
+/// the terminal does not know answers -4, `RES_E_NOT_FOUND`, which says the
+/// problem is the name and not the connection - and a caller who sees only a
+/// ten-digit number has no way to learn that.
+pub fn status_name(status: u32) -> Option<&'static str> {
+    Some(match status as i32 {
+        1 => "RES_S_OK",
+        -1 => "RES_E_FAIL",
+        -2 => "RES_E_INVALID_PARAMS",
+        -3 => "RES_E_NO_MEMORY",
+        -4 => "RES_E_NOT_FOUND",
+        -5 => "RES_E_INVALID_VERSION",
+        -6 => "RES_E_AUTH_FAILED",
+        -7 => "RES_E_UNSUPPORTED",
+        -8 => "RES_E_AUTO_TRADING_DISABLED",
+        -10000 => "RES_E_INTERNAL_FAIL",
+        -10001 => "RES_E_INTERNAL_FAIL_SEND",
+        -10002 => "RES_E_INTERNAL_FAIL_RECEIVE",
+        -10003 => "RES_E_INTERNAL_FAIL_INIT",
+        -10004 => "RES_E_INTERNAL_FAIL_CONNECT",
+        -10005 => "RES_E_INTERNAL_FAIL_TIMEOUT",
+        _ => return None,
+    })
+}
+
 impl std::fmt::Display for CodecError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::Short => write!(f, "frame ended before its header was complete"),
-            Self::Status(s) => write!(f, "terminal returned status {s}"),
+            Self::Status(s) => match status_name(*s) {
+                Some(name) => write!(f, "terminal refused the call: {} ({name})", *s as i32),
+                None => write!(f, "terminal refused the call: status {}", *s as i32),
+            },
             Self::Truncated => write!(f, "payload shorter than the structure it holds"),
             Self::TooLarge(n) => {
                 write!(f, "frame claims {n} bytes, over the {MAX_FRAME_LEN} limit")

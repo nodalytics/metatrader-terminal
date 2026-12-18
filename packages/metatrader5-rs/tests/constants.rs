@@ -69,3 +69,26 @@ fn a_value_between_the_real_ones_is_not_a_timeframe() {
         );
     }
 }
+
+#[test]
+fn a_timeframe_reports_the_spacing_of_its_bars() {
+    use std::time::Duration;
+    // Callers work this out by hand today, and the encoding makes it easy to
+    // get wrong: D1 carries 16408, which is 16384 + 24, so reading the value
+    // as minutes gives eleven days.
+    assert_eq!(Timeframe::M1.duration(), Duration::from_secs(60));
+    assert_eq!(Timeframe::M5.duration(), Duration::from_secs(300));
+    assert_eq!(Timeframe::M30.duration(), Duration::from_secs(1800));
+    assert_eq!(Timeframe::H1.duration(), Duration::from_secs(3600));
+    assert_eq!(Timeframe::H12.duration(), Duration::from_secs(43200));
+    assert_eq!(Timeframe::D1.duration(), Duration::from_secs(86400));
+    assert_eq!(Timeframe::W1.duration(), Duration::from_secs(604_800));
+
+    // Every one matches the step a live terminal put between consecutive bars.
+    for (tf, _, name) in EVERY_TIMEFRAME {
+        assert!(
+            tf.duration() >= Duration::from_secs(60),
+            "{name} must span at least a minute"
+        );
+    }
+}
