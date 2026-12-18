@@ -52,11 +52,6 @@ API_KEY = hashlib.sha256(SEED.encode("utf-8")).hexdigest()
 _DB = Path(tempfile.mkdtemp(prefix="mt5-mcp-contract-")) / "contract.db"
 os.environ["DATABASE_URL"] = f"sqlite:///{_DB}"
 os.environ["API_KEY_SEED"] = SEED
-# The bridge's lifespan binds a socket for the EA tick feed. These tests never
-# start the lifespan, but the setting is turned off so that a future change
-# that does start it cannot fail on a port another process holds.
-os.environ["EA_FEED_ENABLED"] = "false"
-
 for path in (str(FAKE_DIR), str(API_ROOT), str(MCP_ROOT)):
     if path not in sys.path:
         sys.path.insert(0, path)

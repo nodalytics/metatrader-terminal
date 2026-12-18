@@ -68,15 +68,15 @@ Only two ports are published, **both on loopback**:
 
 | Port | Serves | Auth |
 | --- | --- | --- |
-| `127.0.0.1:8000` | the REST API | `X-API-Key`, except `/health` and `/feed` |
+| `127.0.0.1:8000` | the REST API | `X-API-Key`, except `/health` |
 | `127.0.0.1:6901` | noVNC, through nginx | none (basic auth is commented out in `nginx.conf`) |
 
 Reaching either from elsewhere means an SSH tunnel — see `scripts/`.
 
 Inside the container, as measured on the live one 2026-12-13: `6901` nginx,
-`8000` the API, `5900` TigerVNC, `6000` the X display, `127.0.0.1:8080`
-easy-novnc behind nginx, and `127.0.0.1:18823` the EA tick feed. Nothing
-listens on `18812`.
+`8000` the API, `5900` TigerVNC, `6000` the X display and `127.0.0.1:8080`
+easy-novnc behind nginx. `127.0.0.1:18823` was the EA tick feed and is now
+unused; nothing listens on `18812` either.
 
 ## A request's path
 
@@ -138,7 +138,7 @@ exposes three methods and both directions carry the tagged primitive trees of
 `terminal_wire.py`, so neither end ever reads an attribute of an object owned
 by the other. That is structural, not a policy setting.
 
-## Market data arrives two ways
+## Market data arrives one way
 
 ```mermaid
 graph TB
@@ -146,29 +146,29 @@ graph TB
     term["terminal64.exe"]
     br --> term
 
-    term -->|"copy_rates_* / symbol_info_tick<br/>a poll is a sample"| poll["API request path"]
-    term -->|"OnTick, every tick"| ea["TillTickFeed.mq5"]
-    ea -->|"SocketConnect to<br/>127.0.0.1:18823"| feed["feed.py"]
-    feed --> cons["consumers"]
-    poll --> cons
+    term -->|"copy_rates_* / symbol_info_tick"| poll["API request path"]
+    poll --> cons["consumers"]
 
     style br fill:#2d3748,color:#fff
 ```
 
-The difference is not latency, it is completeness: **a quote that moved and
+It used to arrive two ways: an EA pushed on `OnTick` into a socket listener,
+because a poll of `symbol_info_tick` is a *sample* and **a quote that moved and
 moved back between two polls never happened** as far as a poller is concerned.
-`OnTick` is a real callback, so the EA sees all of them.
 
-Three things can each silently make the EA feed not work, and none of them is
-visible from outside the container:
+That EA is retired. It was never deployed to the live terminal, nothing
+consumed it, and the completeness argument has an answer that is not MQL5:
+`copy_ticks_from` returns the terminal's own recorded ticks from a timestamp,
+so a poller built on it misses nothing and only delivery latency follows the
+interval. [tick-feed.md](tick-feed.md) is the full record, kept so the EA route
+is not rediscovered and rebuilt.
 
-- it may not be compiled in MetaEditor
-- its chart may not be open — `OnTick` only fires for the chart's own symbol,
-  so covering twenty symbols means twenty charts
-- `127.0.0.1` may not be in **Tools → Options → Expert Advisors**, which MT5
-  checks for `SocketConnect` and not only for `WebRequest`
-
-`/feed` exists to report exactly this, since no external probe can.
+Worth keeping in view: it took one chart per symbol to deploy, a hand-written
+socket protocol in the one language here with no test framework, and three
+independent silent failure modes - uncompiled, chart closed, or `127.0.0.1`
+missing from **Tools -> Options -> Expert Advisors**, which MT5 checks for
+`SocketConnect` and not only for `WebRequest`. None was visible from outside
+the container.
 
 ## The launcher, and why it keeps a copy of the terminal
 
@@ -272,4 +272,5 @@ All heavy work (pip, MT5 install, Wine upgrade) happens at **build time**. At ru
 - [`server-setup.md`](server-setup.md) — provisioning the host
 - [`github-actions-setup.md`](github-actions-setup.md) — the build pipeline's secrets
 - `MT5/docker-compose.yml` — the volume and port reasoning, at length
-- `MT5/ea/TillTickFeed.mq5` — the push feed, including why MQL5 cannot listen
+- `docs/tick-feed.md` — why there is **no** push feed, and what answers the
+  sampling argument without MQL5

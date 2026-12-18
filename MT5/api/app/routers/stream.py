@@ -14,29 +14,28 @@ unchanged tick is a round trip spent finding out nothing.
     <- {"type": "positions", "positions": [...]}
     <- {"type": "account", "equity": 10002.5, ...}
 
-## Pushed where an EA is feeding, polled where one is not
+## Polled, and why that is now enough
 
 **MT5 has no push API on the Python side.** `symbol_info_tick` is a question,
-not a subscription, and there is no callback to register — which is why this
-route polled for everything and said so.
+not a subscription, and there is no callback to register, so this route polls.
 
-Inside the terminal that limitation does not exist: `OnTick` is a real
-callback. So `MT5/ea/TillTickFeed.mq5` connects out to `services/feed.py` and
-pushes one line of JSON per tick, and this route prefers that where it is
-available. A symbol with an EA is **pushed at the rate the market moves**; a
-symbol without one is polled exactly as before, centrally, in the process that
-already holds the terminal connection.
+An EA used to cover that. `OnTick` is a real callback inside the terminal, so
+`TillTickFeed.mq5` pushed one line of JSON per tick and this route preferred it
+where it was available. It is retired: it was never deployed to the live
+terminal, and the thing it bought is reachable without MQL5.
 
-The difference is not latency alone. A poll is a *sample*: a quote that moved
-and moved back between two polls never happened as far as the consumer is
-concerned, and no interval fixes that. A push carries every tick the terminal
-saw, and the `seq` counter makes a lost frame visible rather than silent.
+The argument for it was not latency, it was sampling. A poll of
+`symbol_info_tick` is a *sample*: a quote that moved and moved back between two
+polls never happened as far as the consumer is concerned, and no interval fixes
+that. But `copy_ticks_from` returns the terminal's own recorded ticks from a
+timestamp, so a poller built on it misses nothing and only delivery latency
+follows the interval. That is the planned replacement for this loop.
 
-**`source=ea` or `source=poll` is on every frame**, and a client asking for
-`require=ea` is refused rather than quietly polled. A consumer that asked for
-a push and silently got a sample would take every measurement on a feed that
-is not the one it believes it has, and nothing about the result would look
-wrong.
+**`source=poll` is on every frame.** `require=ea` is still refused rather than
+quietly served, because a consumer that asked for a push and silently got a
+sample would take every measurement on a feed that is not the one it believes
+it has - but it is now refused permanently, with advice that does not name a
+file that no longer exists.
 
 **Only changes are sent**, and that is the property that makes this cheap
 rather than a firehose. A quiet symbol costs nothing; a busy one is sent as
@@ -71,7 +70,6 @@ from typing import Any, Dict, List, Optional, Set
 from fastapi import APIRouter, Query, WebSocket, WebSocketDisconnect
 from starlette.concurrency import run_in_threadpool
 
-from app.services.feed import feed
 from app.services.market_data import resolve_symbols
 from app.services.mt5_service import mt5_service
 from app.utils.config import settings
@@ -185,40 +183,16 @@ async def _send(socket: WebSocket, payload: Dict[str, Any]) -> bool:
         return False
 
 
-async def _pump_pushed(socket: WebSocket, sub: Subscription) -> None:
-    """Relay the EA's frames, unfiltered, for the symbols this socket follows.
-
-    **No change filter, unlike the poll.** A poll that re-sent an unchanged
-    tick would be sending nothing, so it compares. A push has nothing to
-    compare: every frame is a tick the terminal actually saw, and dropping a
-    repeat would discard two ticks at one price - which is real, and is how
-    volume at a level accumulates.
-    """
-    queue = feed.subscribe()
-    try:
-        while True:
-            frame = await queue.get()
-            symbol = str(frame.get("symbol") or "")
-            if symbol not in sub.symbols:
-                continue
-            if not await _send(socket, frame):
-                return
-    finally:
-        feed.unsubscribe(queue)
-
-
 async def _pump_ticks(socket: WebSocket, sub: Subscription, interval: float) -> None:
-    """Poll quotes for the followed symbols an EA is **not** feeding.
+    """Poll quotes for every followed symbol.
 
-    A symbol gains and loses its EA while this runs - a chart is closed, a
-    terminal restarts - so the set is re-read every pass rather than once at
-    subscribe time. The cost is a set lookup per symbol per pass; the
-    alternative is a symbol that falls silent when its EA goes away.
+    This used to skip symbols an EA was pushing, re-reading that set each pass
+    because a chart could close mid-run. The push feed is retired, so there is
+    one source and no set to consult.
     """
     while True:
-        pushed = feed.sources()
         for symbol in sorted(sub.symbols):
-            if symbol in sub.failed or symbol in pushed:
+            if symbol in sub.failed:
                 continue
             try:
                 tick = await run_in_threadpool(
@@ -364,22 +338,26 @@ async def stream(
         asked = [s for s in symbols.split(",") if s.strip()][:MAX_SYMBOLS]
         sub.follow(await run_in_threadpool(resolve_symbols, asked))
 
-    pushed = feed.sources()
     if str(require or "").lower() == "ea":
-        # **Refused rather than quietly polled.** A consumer that asked for a
-        # push and got a 0.25s sample would take every measurement on a feed
+        # **Refused rather than quietly polled**, still. A consumer that asked
+        # for a push and got a sample would take every measurement on a feed
         # that is not the one it thinks it has, and nothing about the answer
-        # would look wrong. Naming the symbols that are missing makes it a
-        # deployment problem - a chart that is not open - rather than a
-        # mystery.
-        missing = sorted(set(sub.symbols) - pushed)
-        if missing or not sub.symbols:
+        # would look wrong.
+        #
+        # What changed is that this can no longer be a deployment problem. The
+        # push feed is retired, so there is no chart to open and no advice to
+        # give beyond saying so - and telling someone to attach an EA that no
+        # longer exists is worse than telling them nothing.
+        if True:
             await websocket.send_json(
                 {
                     "type": "error",
-                    "message": "no EA is feeding these symbols",
-                    "symbols": missing or sorted(sub.symbols),
-                    "detail": "attach MT5/ea/TillTickFeed.mq5 to one chart per symbol",
+                    "message": "the push feed is retired; no EA source exists",
+                    "symbols": sorted(sub.symbols),
+                    "detail": (
+                        "drop require=ea and read source=poll, which is "
+                        "complete rather than sampled"
+                    ),
                 }
             )
             await websocket.close(code=1008)
@@ -391,14 +369,16 @@ async def stream(
             "type": "ready",
             "symbols": sorted(sub.symbols),
             "interval": max(interval, MIN_INTERVAL),
-            # So a consumer can tell, at connect time, which of its symbols it
-            # is about to be sampled on.
-            "pushed": sorted(set(sub.symbols) & pushed),
+            # Kept, and now always empty. The push feed is retired, so the
+            # honest answer is "none of your symbols are pushed" - which is
+            # what this says, permanently. Removing the key instead would
+            # break a consumer that reads it to decide whether it is being
+            # sampled, for no gain: an empty list already tells it that.
+            "pushed": [],
         },
     )
 
     tasks = [
-        asyncio.create_task(_pump_pushed(websocket, sub)),
         asyncio.create_task(_pump_ticks(websocket, sub, max(interval, MIN_INTERVAL))),
         asyncio.create_task(_pump_state(websocket, magic)),
         asyncio.create_task(_read_commands(websocket, sub)),
