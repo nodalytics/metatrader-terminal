@@ -282,3 +282,27 @@ def test_the_map_builds_on_a_machine_that_has_just_booted(terminal, monkeypatch)
     market_data.forget_symbols()
 
     assert market_data.resolve_symbol("xauusd") == "XAUUSD"
+
+
+def test_asking_for_a_push_feed_is_refused_with_advice_that_is_true(app_client):
+    """The EA is retired, so `require=ea` can never be satisfied.
+
+    It must still refuse rather than quietly serve a poll - a consumer that
+    asked for a push and got a sample would take every measurement on a feed
+    that is not the one it thinks it has. What must change is the advice: the
+    old message said to attach `MT5/ea/TillTickFeed.mq5` to a chart, which is
+    no longer possible, and telling someone to do an impossible thing is worse
+    than telling them nothing.
+    """
+    with app_client.websocket_connect(
+        "/api/v1/stream?symbols=XAUUSD&require=ea"
+    ) as ws:
+        frame = ws.receive_json()
+        assert frame["type"] == "error", frame
+        assert "TillTickFeed" not in str(frame), (
+            "the advice names a file that no longer exists: " f"{frame}"
+        )
+        assert "retired" in str(frame).lower() or "no push" in str(frame).lower(), (
+            "the message should say the push feed is gone, not that a chart is "
+            f"missing: {frame}"
+        )

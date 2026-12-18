@@ -36,8 +36,9 @@ from typing import Any
 
 import httpx
 
-#: The bridge mounts every protected router under this prefix. `/health` and
-#: `/feed` are the two routes outside it and neither is used here.
+#: The bridge mounts every protected router under this prefix. `/health` is
+#: the one route outside it and is not used here. (`/feed` was a second, and
+#: went with the EA tick feed.)
 API = "/api/v1"
 
 #: Seconds before a bridge call is abandoned.

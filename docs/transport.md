@@ -5,12 +5,10 @@ default and nothing about it changes** — it imports the `MetaTrader5` package
 and talks to a terminal on the same machine, which is why the API runs inside
 the terminal's container: the package is win32-only.
 
-`rpyc` proxies a terminal elsewhere. It is **not faster** — an in-process call
-has no network hop to remove, so routing it through rpyc adds one. What it buys
-is *where the API may run*: outside the Wine container, or one API against
-several terminals. If latency is what you want, the lever is
-`MT5/ea/TillTickFeed.mq5`: `OnTick` is a real callback, so an EA pushes **every**
-tick where a poll is a sample.
+If latency is the goal, the lever is the poll loop, not the transport. The EA
+that pushed on `OnTick` is retired - see [tick-feed.md](tick-feed.md) - and
+`copy_ticks_from` gives a poller the terminal's own recorded ticks, so
+completeness does not depend on how often it asks.
 
 ### Running it
 

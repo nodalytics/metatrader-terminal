@@ -13,9 +13,6 @@ The project uses the following key variables in your `.env`:
 | `API_KEY_SEED` | Seed for API key authentication | - |
 | `MT5_SETUP_URL` | Where the *first* install is fetched from. Cannot select a build: MetaQuotes serves only *latest* | MetaQuotes' *latest* |
 | `MT5_PIN_TERMINAL` | Restore the last terminal that proved itself; `0` lets an update stand | `1` |
-| `EA_FEED_ENABLED` | Listen for `TillTickFeed.mq5`, so the stream pushes instead of polling | `true` |
-| `EA_FEED_HOST` | Where that listener binds. **Loopback.** | `127.0.0.1` |
-| `EA_FEED_PORT` | Its port, which the EA's `Port` input must match | `18823` |
 
 ### Pinning a terminal build
 

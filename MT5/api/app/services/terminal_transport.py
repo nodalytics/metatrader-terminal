@@ -12,10 +12,10 @@ to remove, so routing it through rpyc adds one. What it buys is *where the API
 may run*: outside the Wine container, on Linux, or one API against several
 terminals - which the in-process import makes impossible.
 
-If latency is the goal, the lever is `MT5/ea/TillTickFeed.mq5`: `OnTick` is a
-real callback, so an EA pushes **every** tick where a poll is a sample, and a
-quote that moved and moved back between two polls never happened as far as a
-consumer is concerned.
+If latency is the goal, the lever is the poll loop in `routers/stream.py`,
+not the transport. The EA that used to push on `OnTick` is retired, and
+`copy_ticks_from` gives a poller the terminal's own recorded ticks, so
+completeness no longer depends on how often it asks.
 
 ## Nothing crosses as a reference, in either direction
 
