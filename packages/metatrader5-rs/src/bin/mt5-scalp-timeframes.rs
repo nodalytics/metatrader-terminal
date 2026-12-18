@@ -1,8 +1,8 @@
 //! Scalping the short clocks: M1, M2, M3, M4 and M5 together.
 //!
 //! ```text
-//! cargo run --release --bin scalp-timeframes                 # dry run, places nothing
-//! MT5_LIVE=1 cargo run --release --bin scalp-timeframes      # places real orders
+//! cargo run --release --bin mt5-scalp-timeframes                 # dry run, places nothing
+//! MT5_LIVE=1 cargo run --release --bin mt5-scalp-timeframes      # places real orders
 //! ```
 //!
 //! MetaTrader serves **21** timeframes, not the handful charting software puts

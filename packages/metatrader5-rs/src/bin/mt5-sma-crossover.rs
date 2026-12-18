@@ -5,8 +5,8 @@
 //! It runs until interrupted.
 //!
 //! ```text
-//! cargo run --release --bin sma-crossover                 # dry run, places nothing
-//! MT5_LIVE=1 cargo run --release --bin sma-crossover      # places real orders
+//! cargo run --release --bin mt5-sma-crossover                 # dry run, places nothing
+//! MT5_LIVE=1 cargo run --release --bin mt5-sma-crossover      # places real orders
 //! ```
 //!
 //! **A dry run is the default on purpose.** It walks the whole path and calls

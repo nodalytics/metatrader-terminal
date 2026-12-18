@@ -1,7 +1,32 @@
-# metatrader5-rs
+# metatrader5
+
+```toml
+[dependencies]
+metatrader5 = "0.1"
+```
+
 
 A Rust client for the MetaTrader 5 terminal. It speaks the terminal's
 named-pipe protocol directly: no Python, no `MetaTrader5` package, no NumPy.
+
+## Requirements
+
+- **Rust 1.88 or later**, edition 2021. The floor is `slice::as_chunks`,
+  stabilised in 1.88 and used in the record decoders; 1.87 does not compile.
+- **Windows**, because the transport is a Windows named pipe. The pipe and
+  terminal-discovery modules are `#[cfg(windows)]`, so the crate builds on
+  other platforms but cannot connect from them - which is what makes the codec
+  and record tests runnable anywhere.
+  - **A Wine prefix counts**, and is a case this crate handles deliberately.
+    Wine cannot list the pipe namespace at all: `NtOpenFile` on `\??\pipe\`
+    succeeds but `NtQueryDirectoryFile` answers `STATUS_BAD_DEVICE_TYPE`. So
+    discovery by enumeration is impossible there and the name is computed from
+    the terminal's own path instead. Build for Windows and run the binary
+    inside the prefix.
+- **A running MT5 terminal, logged in.** `connect_auto` finds one that is
+  already running; `launch` takes a path and starts one that is not. A terminal
+  that is running but not logged in answers the handshake and then refuses the
+  calls that need a broker, which reads as a protocol fault but is not one.
 
 ```rust
 use metatrader5::client::Client;
@@ -262,10 +287,10 @@ until `MT5_LIVE=1`** - the whole path runs and `order_check` stands in for
 | binary | what it shows |
 |---|---|
 | `mt5-probe` | discovery, handshake, and a tick: the shortest path to "it works" |
-| `tick-stream` | `TickStream` against `copy_ticks_range`, proving it misses nothing |
-| `sma-crossover` | the shape of a strategy: history, a signal, an order, repeat |
-| `tick-scalper` | trading from the tick stream, with a cost guard |
-| `scalp-timeframes` | M1 to M5 together, with a cost table per clock |
+| `mt5-tick-stream` | `TickStream` against `copy_ticks_range`, proving it misses nothing |
+| `mt5-sma-crossover` | the shape of a strategy: history, a signal, an order, repeat |
+| `mt5-tick-scalper` | trading from the tick stream, with a cost guard |
+| `mt5-scalp-timeframes` | M1 to M5 together, with a cost table per clock |
 
 The last two measure what a round trip costs before they trade, and refuse when
 the arithmetic does not work. On the venue they were written against it does

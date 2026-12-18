@@ -11,6 +11,15 @@ keywords = ["metatrader", "mt5", "trading", "forex", "ipc"]
 categories = ["api-bindings", "finance"]
 exclude = ["/target"]
 
+# Without a Windows target docs.rs builds for Linux, where `pipe` and
+# `terminals` are cfg'd out - it succeeds, so nothing warns, and the crate
+# would show its docs permanently missing the transport it exists to provide.
+# Linux is kept as a second rendering for the platform-independent codec and
+# record documentation.
+[package.metadata.docs.rs]
+default-target = "x86_64-pc-windows-msvc"
+targets = ["x86_64-pc-windows-msvc", "x86_64-unknown-linux-gnu"]
+
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.59.0", features = ["Win32_Foundation", "Win32_Storage_FileSystem", "Win32_System_IO", "Win32_System_Pipes", "Win32_Security", "Win32_System_Threading", "Win32_System_Diagnostics_ToolHelp"] }
 
