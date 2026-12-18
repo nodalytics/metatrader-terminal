@@ -48,7 +48,10 @@ fn an_already_prefixed_path_is_not_prefixed_twice() {
 fn the_extension_is_part_of_the_input() {
     // Dropping .exe was what made the first capture look wrong: the hash is
     // fed incrementally and the tail arrived in a second call.
-    assert_ne!(terminal_digest(r"C:\Program Files\MetaTrader 5\terminal64"), DIGEST);
+    assert_ne!(
+        terminal_digest(r"C:\Program Files\MetaTrader 5\terminal64"),
+        DIGEST
+    );
 }
 
 #[test]
