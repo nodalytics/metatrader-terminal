@@ -265,6 +265,11 @@ class State:
         self.initialized = True
         self.symbols = {"XAUUSD": symbol(), "BTCUSD": symbol("BTCUSD", 60_000.0, 60_010.0)}
         self.ticks = {name: tick(s.bid, s.ask) for name, s in self.symbols.items()}
+        #: Recorded tick history per symbol, which is what `copy_ticks_from`
+        #: reads. Distinct from `ticks` above: that is "what is the price
+        #: now", a question, and this is "what did the terminal see", a log.
+        #: The difference is the whole reason /stream reads this one.
+        self.tick_history: dict[str, list] = {}
         self.positions: list = []
         #: What the rate routes return. `None` imitates an MT5 failure,
         #: which is a different thing from an empty market and used to be
@@ -410,8 +415,23 @@ def copy_rates_from(name, timeframe, start, count):
 
 
 def copy_ticks_from(name, start, count, flags):
+    """Recorded ticks at or after `start`, which MT5 states in **seconds**.
+
+    The second resolution is not a simplification of the fake - it is the
+    real signature, and it is why a caller tracking a millisecond cursor
+    has to floor it and then discard what it has already seen. A fake that
+    took milliseconds would hide that.
+    """
     _record("copy_ticks_from", name, start, count, flags)
-    return []
+    history = state.tick_history.get(name)
+    if history is None:
+        # No history staged: the record still holds the current tick. A real
+        # terminal cannot have a quote it has never recorded, so a fake that
+        # returned nothing here would describe an impossible terminal - and
+        # would make a test that moves the price look like a dead feed.
+        current = state.ticks.get(name)
+        history = [current] if current else []
+    return [t for t in history if t.time >= start][:count]
 
 
 def copy_ticks_range(name, start, end, flags):

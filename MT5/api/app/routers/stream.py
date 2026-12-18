@@ -14,28 +14,32 @@ unchanged tick is a round trip spent finding out nothing.
     <- {"type": "positions", "positions": [...]}
     <- {"type": "account", "equity": 10002.5, ...}
 
-## Polled, and why that is now enough
+## Polled from the terminal's record, not sampled
 
 **MT5 has no push API on the Python side.** `symbol_info_tick` is a question,
-not a subscription, and there is no callback to register, so this route polls.
+not a subscription, and there is no callback to register. So this route polls
+- but what it polls is the record, not the price.
 
-An EA used to cover that. `OnTick` is a real callback inside the terminal, so
-`TillTickFeed.mq5` pushed one line of JSON per tick and this route preferred it
-where it was available. It is retired: it was never deployed to the live
-terminal, and the thing it bought is reachable without MQL5.
+That distinction is the whole design. `symbol_info_tick` asks what the price
+is *now*: a quote that moved and moved back between two passes never happened
+as far as the consumer is concerned, and no interval fixes that. It is a
+sample. `copy_ticks_from` returns the ticks the terminal itself recorded from
+a timestamp, so nothing is missed and only *delivery latency* follows the
+interval.
 
-The argument for it was not latency, it was sampling. A poll of
-`symbol_info_tick` is a *sample*: a quote that moved and moved back between two
-polls never happened as far as the consumer is concerned, and no interval fixes
-that. But `copy_ticks_from` returns the terminal's own recorded ticks from a
-timestamp, so a poller built on it misses nothing and only delivery latency
-follows the interval. That is the planned replacement for this loop.
+An EA used to cover the gap - `OnTick` is a real callback inside the terminal
+- and is retired, because this answers the same argument without MQL5, one
+chart per symbol, or a hand-written socket protocol. See `docs/tick-feed.md`.
 
-**`source=poll` is on every frame.** `require=ea` is still refused rather than
+Two things a consumer should know. A pass emits **as many frames as there were
+ticks**, not at most one per symbol, so bursts are normal. And there is **no
+change filter**: an identical quote at a later timestamp is a second real tick
+at that price, which is how volume at a level accumulates.
+
+**`source=poll` is on every frame.** `require=ea` is refused rather than
 quietly served, because a consumer that asked for a push and silently got a
 sample would take every measurement on a feed that is not the one it believes
-it has - but it is now refused permanently, with advice that does not name a
-file that no longer exists.
+it has.
 
 **Only changes are sent**, and that is the property that makes this cheap
 rather than a firehose. A quiet symbol costs nothing; a busy one is sent as
@@ -84,6 +88,11 @@ router = APIRouter(tags=["Stream"])
 TICK_INTERVAL = 0.25
 MIN_INTERVAL = 0.1
 
+#: Most recorded ticks to take in one pass per symbol. A cap, not a target:
+#: without it a symbol that fell behind would try to deliver an unbounded
+#: array in a single frame burst.
+TICK_BATCH = 500
+
 #: Positions and account. Slower on purpose — these change when a trade opens
 #: or closes, not tick by tick, and polling them at quote speed would triple
 #: the load on the pipe for information that is nearly always identical.
@@ -111,9 +120,17 @@ def _authorised(api_key: Optional[str], header_key: Optional[str]) -> bool:
     return (header_key or api_key) == expected
 
 
-def _quote_of(tick: Dict[str, Any]) -> tuple:
-    """The part of a tick that decides whether it is news."""
-    return (tick.get("bid"), tick.get("ask"), tick.get("time_msc") or tick.get("time"))
+def _tick_frame(symbol: str, tick: Dict[str, Any]) -> Dict[str, Any]:
+    """One tick as a frame, with `source` last so a tick field cannot win.
+
+    `source` tells a consumer which feed it is reading without having to
+    infer it. Set after the update because a symbol whose tick dict happened
+    to carry that key would otherwise silently relabel its own frame.
+    """
+    frame: Dict[str, Any] = {"type": "tick", "symbol": symbol}
+    frame.update(tick)
+    frame["source"] = "poll"
+    return frame
 
 
 def _position_digest(positions: List[Dict[str, Any]]) -> tuple:
@@ -137,7 +154,11 @@ class Subscription:
 
     def __init__(self) -> None:
         self.symbols: Set[str] = set()
-        self.last_quote: Dict[str, tuple] = {}
+        #: Last delivered `time_msc` per symbol - where the next read of the
+        #: record starts. This replaced `last_quote`, which compared the new
+        #: quote against the old to drop an unchanged one: right for a
+        #: sample, wrong for a record, where a repeat is a second real tick.
+        self.cursor: Dict[str, int] = {}
         self.failed: Set[str] = set()
 
     def follow(self, names: List[str]) -> List[str]:
@@ -166,7 +187,7 @@ class Subscription:
         for name in names:
             clean = str(name).strip()
             self.symbols.discard(clean)
-            self.last_quote.pop(clean, None)
+            self.cursor.pop(clean, None)
             self.failed.discard(clean)
         return sorted(self.symbols)
 
@@ -184,19 +205,45 @@ async def _send(socket: WebSocket, payload: Dict[str, Any]) -> bool:
 
 
 async def _pump_ticks(socket: WebSocket, sub: Subscription, interval: float) -> None:
-    """Poll quotes for every followed symbol.
+    """Relay the terminal's recorded ticks for every followed symbol.
 
-    This used to skip symbols an EA was pushing, re-reading that set each pass
-    because a chart could close mid-run. The push feed is retired, so there is
-    one source and no set to consult.
+    **Not a sample.** This used to call `symbol_info_tick`, which asks what
+    the price is *now*: a quote that moved and moved back between two passes
+    never happened as far as the consumer was concerned, and no interval
+    fixed that. `copy_ticks_from` reads the terminal's own record from a
+    timestamp, so nothing is missed and only delivery latency follows the
+    interval.
+
+    Two consequences worth stating. A pass can now emit many frames rather
+    than at most one, so a consumer sized for one tick per interval per
+    symbol will see bursts. And there is no change filter: an identical
+    quote at a later timestamp is a second real tick at that price, which is
+    how volume at a level accumulates, so dropping it would discard data the
+    old comparison was right to drop when it was sampling.
     """
     while True:
         for symbol in sorted(sub.symbols):
             if symbol in sub.failed:
                 continue
+            cursor = sub.cursor.get(symbol)
             try:
-                tick = await run_in_threadpool(
-                    mt5_service.get_symbol_info_tick, symbol, False
+                if cursor is None:
+                    # Seed from the current quote rather than replaying the
+                    # terminal's whole history: a consumer connecting at
+                    # 15:00 wants the market now, not this morning. One
+                    # frame goes out so the socket is not silent until the
+                    # next tick, and the record is read from there on.
+                    seed = await run_in_threadpool(
+                        mt5_service.get_symbol_info_tick, symbol, False
+                    )
+                    if not seed:
+                        continue
+                    sub.cursor[symbol] = int(seed.get("time_msc") or 0)
+                    if not await _send(socket, _tick_frame(symbol, seed)):
+                        return
+                    continue
+                ticks = await run_in_threadpool(
+                    mt5_service.ticks_since, symbol, cursor, TICK_BATCH
                 )
             except Exception as exc:
                 # Said once, then the symbol is left alone. A name the broker
@@ -207,19 +254,29 @@ async def _pump_ticks(socket: WebSocket, sub: Subscription, interval: float) -> 
                     {"type": "error", "symbol": symbol, "message": str(exc)},
                 )
                 continue
-            if not tick:
+            if not ticks:
                 continue
-            quote = _quote_of(tick)
-            if sub.last_quote.get(symbol) == quote:
-                continue
-            sub.last_quote[symbol] = quote
-            # `source` on every frame, so a consumer never has to infer which
-            # feed it is reading. The push sets its own; this is the other.
-            frame = {"type": "tick", "symbol": symbol, "source": "poll"}
-            frame.update(tick)
-            frame["source"] = "poll"
-            if not await _send(socket, frame):
-                return
+            for tick in ticks:
+                stamp = int(tick.get("time_msc") or 0)
+                if stamp > sub.cursor.get(symbol, 0):
+                    sub.cursor[symbol] = stamp
+                if not await _send(socket, _tick_frame(symbol, tick)):
+                    return
+            if len(ticks) >= TICK_BATCH:
+                # The batch came back full, so there is very likely more
+                # behind it. Said out loud rather than absorbed: the cursor
+                # has advanced and nothing was dropped, but the consumer is
+                # reading history and not the present, and only it knows
+                # whether that matters for what it is about to do.
+                await _send(
+                    socket,
+                    {
+                        "type": "lagging",
+                        "symbol": symbol,
+                        "delivered": len(ticks),
+                        "through": sub.cursor.get(symbol),
+                    },
+                )
         await asyncio.sleep(interval)
 
 

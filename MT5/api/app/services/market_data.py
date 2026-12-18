@@ -107,6 +107,25 @@ def resolve_symbols(names: List[str]) -> List[str]:
     return [resolve_symbol(name) for name in names]
 
 
+def _plain_fields(record) -> Dict:
+    """One tick as Python scalars, whatever MT5 handed back.
+
+    The terminal returns a numpy structured array and the offline fake
+    returns namedtuples. Both have to end up as plain `int`/`float`, because
+    `numpy.int64` is not JSON-serialisable and the failure would surface as
+    a dead socket rather than a type error.
+    """
+    if hasattr(record, "_asdict"):
+        return dict(record._asdict())
+    names = getattr(getattr(record, "dtype", None), "names", None)
+    if names:
+        return {
+            name: value.item() if hasattr(value := record[name], "item") else value
+            for name in names
+        }
+    return dict(record)
+
+
 class MarketDataService:
     def get_symbols(self) -> List[str]:
         cache_key = "all_symbols_list"
@@ -210,6 +229,36 @@ class MarketDataService:
         mt5_timeframe = self.get_timeframe(timeframe)
         rates = mt5.copy_rates_from(symbol, mt5_timeframe, date_from, count)
         return self._records(rates, symbol, 'copy_rates_from')
+
+    def ticks_since(self, symbol: str, from_msc: int, count: int) -> List[Dict]:
+        """Recorded ticks after `from_msc`, as plain numbers.
+
+        `copy_ticks_from` above is the REST shape: it turns the timestamps
+        into pandas datetimes, which is what a JSON caller wants and the
+        wrong thing for a cursor - the integer the next call has to pass is
+        gone. This returns MT5's own fields untouched, so a streaming caller
+        can hand `time_msc` straight back.
+
+        **MT5 states `date_from` in seconds, and `time_msc` is milliseconds.**
+        Passing the cursor through unscaled is a thousand-fold overshoot, and
+        the terminal answers an empty array rather than an error - so the
+        stream would just go quiet while every health check stayed green.
+        Flooring to the second means asking again for ticks already sent
+        inside that second, which is why the comparison below is strict.
+        """
+        mt5_connector.initialize()
+        mt5.symbol_select(symbol, True)
+        ticks = mt5.copy_ticks_from(
+            symbol, from_msc // 1000, count, mt5.COPY_TICKS_ALL
+        )
+        if ticks is None or len(ticks) == 0:
+            return []
+        out = []
+        for record in ticks:
+            fields = _plain_fields(record)
+            if int(fields.get("time_msc") or 0) > from_msc:
+                out.append(fields)
+        return out
 
     def copy_ticks_from(self, symbol: str, date_from: datetime, count: int, flags: str = 'ALL') -> Optional[List[Dict]]:
         mt5_connector.initialize()

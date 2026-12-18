@@ -43,6 +43,10 @@ a feed that is not the one it thinks it has. The `pushed` key on the `ready`
 frame is kept and is always empty, which is the honest answer and needs no
 client change.
 
-Moving that loop from `symbol_info_tick` to `copy_ticks_from` - the change that
-removes sampling - is phase 1b of
-[the Rust bridge design](specs/2026-12-18-rust-bridge-design.md).
+`/api/v1/stream` now reads `copy_ticks_from` rather than `symbol_info_tick`,
+which is the change that actually removes the sampling. Two consequences for a
+consumer: a pass emits as many frames as there were ticks rather than at most
+one per symbol, and there is no change filter, because an identical quote at a
+later timestamp is a second real tick. A symbol far enough behind to fill one
+batch gets a `lagging` frame, so falling behind is reported rather than
+absorbed.
