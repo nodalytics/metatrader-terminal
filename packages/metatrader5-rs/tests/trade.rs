@@ -144,12 +144,12 @@ fn a_refused_filling_mode_is_not_done() {
 fn check_fixture() -> Vec<u8> {
     let mut b = vec![0u8; TRADE_CHECK_RESULT_LEN];
     b[0..4].copy_from_slice(&0u32.to_le_bytes());
-    b[4..12].copy_from_slice(&2107.89f64.to_le_bytes());
-    b[12..20].copy_from_slice(&2107.89f64.to_le_bytes());
+    b[4..12].copy_from_slice(&5000.00f64.to_le_bytes());
+    b[12..20].copy_from_slice(&5000.00f64.to_le_bytes());
     b[20..28].copy_from_slice(&0.0f64.to_le_bytes());
     b[28..36].copy_from_slice(&1.07f64.to_le_bytes());
-    b[36..44].copy_from_slice(&2106.82f64.to_le_bytes());
-    b[44..52].copy_from_slice(&196_999.065_420_560_7f64.to_le_bytes());
+    b[36..44].copy_from_slice(&4998.93f64.to_le_bytes());
+    b[44..52].copy_from_slice(&467289.71962616814f64.to_le_bytes());
     for (i, ch) in "Done".encode_utf16().enumerate() {
         b[52 + i * 2..54 + i * 2].copy_from_slice(&ch.to_le_bytes());
     }
@@ -161,11 +161,11 @@ fn a_check_result_decodes_from_its_captured_offsets() {
     let r = decode_trade_check_result(&check_fixture()).unwrap();
     assert_eq!(r.retcode, 0);
     assert!(r.is_valid());
-    assert_eq!(r.balance, 2107.89);
-    assert_eq!(r.equity, 2107.89);
+    assert_eq!(r.balance, 5000.0);
+    assert_eq!(r.equity, 5000.0);
     assert_eq!(r.profit, 0.0);
     assert_eq!(r.margin, 1.07);
-    assert_eq!(r.margin_free, 2106.82);
+    assert_eq!(r.margin_free, 4998.93);
     assert_eq!(r.comment, "Done");
 }
 

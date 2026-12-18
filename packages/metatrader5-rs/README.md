@@ -235,8 +235,10 @@ cargo test -- --ignored     # needs a terminal on this machine
 ```
 
 Structure tests use synthetic fixtures only: a real response carries an account
-number, a server name and a strategy comment, so no captured bytes live in this
-repository. The live tests serialize themselves, because the terminal serialises
+number, a server name and a strategy comment, so no captured *structure* bytes
+live in this repository. Captured bytes do exist, of records with no string
+fields at all - a tick, two bars, a handshake reply - where there is no field
+for an account number or a server name to sit in. The live tests serialize themselves, because the terminal serialises
 anyway and `cargo test` runs binaries in parallel.
 
 ## Timeframes
