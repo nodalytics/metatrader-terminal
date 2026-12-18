@@ -239,6 +239,18 @@ number, a server name and a strategy comment, so no captured bytes live in this
 repository. The live tests serialize themselves, because the terminal serialises
 anyway and `cargo test` runs binaries in parallel.
 
+## Timeframes
+
+All 21 of them, including the ones a toolbar leaves out: M1 M2 M3 M4 M5 M6,
+M10 M12 M15 M20 M30, H1 H2 H3 H4 H6 H8 H12, D1 W1 MN1. A live terminal answered
+on every one, and a sweep either side of them found nothing else that does.
+
+The encoding is positional - minutes are the plain count, hours `16384 + h`,
+weeks `32768 + w`, months `49152 + m` - so `D1` is `H24` by that scheme and
+carries 16408 rather than a round number. `Timeframe::from_u32` is the safe way
+back from a raw value; it answers `None` for the plausible-looking gaps like
+H5 (16389) and H7 (16391), which this terminal refuses.
+
 ## Examples
 
 Each is a binary in `src/bin`, and **every one that can trade is a dry run

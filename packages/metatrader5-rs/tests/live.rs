@@ -4,6 +4,7 @@
 
 use metatrader5::client::Client;
 use metatrader5::constants::Timeframe;
+use metatrader5::naming::pipe_name_for_terminal;
 use metatrader5::pipe::find_terminal_pipes;
 use std::sync::{Mutex, MutexGuard, OnceLock};
 use std::time::{Duration, Instant};
@@ -637,5 +638,26 @@ fn open_positions_account_for_the_gap_between_balance_and_equity() {
         floating,
         positions.iter().map(|p| p.profit).sum::<f64>(),
         positions.iter().map(|p| p.swap).sum::<f64>()
+    );
+}
+
+#[test]
+#[ignore = "needs a running MT5 terminal"]
+fn the_derived_pipe_name_matches_one_the_terminal_published() {
+    let _guard = terminal();
+    let mut c = Client::connect_auto(Duration::from_secs(5)).unwrap();
+    c.handshake().unwrap();
+
+    // Ask the terminal where it lives, rather than hardcoding a path. This is
+    // what proves the digest rule matches MetaTrader's own: the offline
+    // fixture only pins this crate's output against itself.
+    let info = c.terminal_info().unwrap();
+    let exe = format!("{}\\terminal64.exe", info.path.trim_end_matches('\\'));
+    let derived = pipe_name_for_terminal(&exe);
+
+    let published = find_terminal_pipes().unwrap();
+    assert!(
+        published.iter().any(|p| p.eq_ignore_ascii_case(&derived)),
+        "derived {derived} from {exe}, but the terminal published {published:?}"
     );
 }

@@ -5,8 +5,11 @@
 //! MT5_LIVE=1 cargo run --release --bin scalp-timeframes      # places real orders
 //! ```
 //!
-//! MetaTrader offers every minute clock from M1 to M6, not just M1 M5 M15, and
-//! this example uses the five at or below five minutes. The rule is the common
+//! MetaTrader serves **21** timeframes, not the handful charting software puts
+//! on a toolbar: every minute clock from M1 to M6, then M10, M12, M15, M20,
+//! M30, H1 to H4, H6, H8, H12, D1, W1 and MN1. The odd ones are real - this
+//! crate carries all 21, and a live terminal answered on every one of them.
+//! This example uses the five at or below five minutes. The rule is the common
 //! one: trade only when the short clocks agree with the longer, so a signal
 //! must survive being looked at on more than one clock.
 //!
