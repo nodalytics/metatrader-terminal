@@ -67,7 +67,7 @@ jobs:
       # like a clock running out. On 2026-12-13 this step died mid-pull: the
       # run went red and the host kept the image from five weeks earlier.
       - name: Deploy services and update server config
-        uses: appleboy/ssh-action@029f5b4aeeeb58fdfe1410a5d17f967dacf36262 # v1.0.3
+        uses: appleboy/ssh-action@0ff4204d59e8e51228ff73bce53f80d53301dee2 # v1.2.5
         env:
           TAG: ${{ github.event.inputs.tag }}
         with:
@@ -160,7 +160,7 @@ jobs:
       # without raising this, so the action's 10m default could expire first
       # and fail a deploy that was still inside its own allowance.
       - name: Prove it came back up
-        uses: appleboy/ssh-action@029f5b4aeeeb58fdfe1410a5d17f967dacf36262 # v1.0.3
+        uses: appleboy/ssh-action@0ff4204d59e8e51228ff73bce53f80d53301dee2 # v1.2.5
         with:
           host: ${{ secrets.SSH_HOST }}
           username: ${{ secrets.SSH_USER }}
