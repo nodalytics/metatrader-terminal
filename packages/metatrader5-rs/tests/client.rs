@@ -172,3 +172,14 @@ fn a_client_over_a_borrowed_transport_says_it_cannot_reconnect() {
     );
     assert_eq!(c.verified_terminal(), None, "nothing was verified");
 }
+
+#[test]
+fn what_was_required_is_kept_apart_from_what_was_proven() {
+    // These differ exactly when a check failed, and the field holding the
+    // requirement is only touched by Windows-only code - so without a reader
+    // in the portable impl it is dead on Linux, which -D warnings rejects.
+    // CI caught that; a Windows-only clippy run cannot.
+    let c = Client::with_transport(Fake::new(vec![], 0));
+    assert_eq!(c.required_terminal(), None, "nothing was required");
+    assert_eq!(c.verified_terminal(), None, "so nothing was proven");
+}
