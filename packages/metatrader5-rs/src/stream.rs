@@ -107,7 +107,17 @@ impl<T: Read + Write> TickStream<T> {
         Ok(fresh)
     }
 
-    /// Give the connection back, for a caller that wants to make other calls.
+    /// Borrow the connection, for a caller that must act on what it polled.
+    ///
+    /// A tick-driven strategy sends its orders down the same pipe it reads
+    /// ticks from. `into_client` consumes the stream, which would discard the
+    /// de-duplication state that stops the next poll re-emitting ticks already
+    /// acted on, so acting on a tick must not require giving the stream up.
+    pub fn client_mut(&mut self) -> &mut Client<T> {
+        &mut self.client
+    }
+
+    /// Give the connection back, for a caller that is done streaming.
     pub fn into_client(self) -> Client<T> {
         self.client
     }
