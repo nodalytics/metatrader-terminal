@@ -187,16 +187,20 @@ fn an_order_round_trip_executes_and_closes() {
         chk.retcode,
         chk.comment
     );
-    // The margin figures are a projection of the state this trade would leave,
-    // so free margin must fall short of EQUITY by the margin it takes. Not
-    // balance: the two differ by the floating profit of anything already open,
-    // so a balance-based identity holds only on a flat account and passes for
-    // the wrong reason there.
+    // Free margin is the LOWER of balance and equity, less the margin taken.
+    // The broker counts an unrealised loss against free margin but will not let
+    // an unrealised profit add to it, so `balance - margin` and
+    // `equity - margin` are each right only on the days their side happens to
+    // be lower: measured at -0.68 floating, equity matched to the cent and
+    // balance was 0.68 out; at +5.15 floating, exactly the reverse.
     assert!(chk.margin > 0.0, "a market order requires margin");
+    let usable = chk.balance.min(chk.equity);
     assert!(
-        (chk.margin_free - (chk.equity - chk.margin)).abs() < 0.01,
-        "margin_free {} should be equity {} less margin {}",
+        (chk.margin_free - (usable - chk.margin)).abs() < 0.01,
+        "margin_free {} should be the lower of balance {} and equity {}, \
+         which is {usable}, less margin {}",
         chk.margin_free,
+        chk.balance,
         chk.equity,
         chk.margin
     );
@@ -603,4 +607,35 @@ fn depth_is_served_where_ticks_bookdepth_says_it_is() {
             assert!(level.volume >= 0, "negative volume means a wrong offset");
         }
     }
+}
+
+#[test]
+#[ignore = "needs a running MT5 terminal"]
+fn open_positions_account_for_the_gap_between_balance_and_equity() {
+    // Equity is balance plus what is floating, and what is floating is each
+    // position's profit AND its swap. That ties swap to a figure account_info
+    // reports separately, so reading it from the wrong slot stops the sum
+    // balancing as soon as any position carries a rollover charge - which is
+    // the failure that went unnoticed, because a swap read as zero looks like
+    // a venue that charges none.
+    let _guard = terminal();
+    let mut c = Client::connect_auto(Duration::from_secs(5)).unwrap();
+    c.handshake().unwrap();
+
+    let a = c.account_info().unwrap();
+    let positions = c.positions_get().unwrap();
+    let floating: f64 = positions.iter().map(|p| p.profit + p.swap).sum();
+
+    assert!(
+        (a.equity - a.balance - floating).abs() < 0.05,
+        "equity {} less balance {} is {}, but {} position(s) float {} \
+         (profit {} + swap {})",
+        a.equity,
+        a.balance,
+        a.equity - a.balance,
+        positions.len(),
+        floating,
+        positions.iter().map(|p| p.profit).sum::<f64>(),
+        positions.iter().map(|p| p.swap).sum::<f64>()
+    );
 }

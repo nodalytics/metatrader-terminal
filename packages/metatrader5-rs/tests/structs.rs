@@ -220,3 +220,27 @@ fn a_symbols_reply_one_byte_short_is_an_error() {
     p.extend_from_slice(&vec![0u8; SYMBOL_INFO_LEN - 1]);
     assert!(decode_symbols(&p).is_err());
 }
+
+#[test]
+fn a_position_reads_swap_from_the_slot_that_carries_it() {
+    // The record holds one more numeric slot than the package exposes, and both
+    // candidates read zero in every capture, so no fixture built from a capture
+    // could tell them apart. A position held across a rollover did: charged
+    // -0.11, offset 112 held -0.11 and 104 held zero.
+    //
+    // The decoy at 104 is the whole point - reading the wrong slot reports
+    // every position as swap-free, which looks like a venue that charges no
+    // swap rather than like a bug.
+    let mut p = vec![0u8; 4 + POSITION_RECORD_LEN];
+    put_u32(&mut p, 0, 1);
+    let r = 4;
+    put_f64(&mut p, r + 96, 1.07292); // price_current
+    put_f64(&mut p, r + 104, 7.77); // the spare slot: a decoy
+    put_f64(&mut p, r + 112, -0.11); // swap
+    put_f64(&mut p, r + 120, 5.44); // profit
+
+    let ps = decode_positions(&p).unwrap();
+    assert_eq!(ps[0].price_current, 1.07292);
+    assert_eq!(ps[0].swap, -0.11, "swap comes from offset 112, not 104");
+    assert_eq!(ps[0].profit, 5.44);
+}

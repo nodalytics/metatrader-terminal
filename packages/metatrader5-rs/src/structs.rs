@@ -296,9 +296,10 @@ pub struct TradePosition {
 
 fn decode_position(r: &[u8]) -> Result<TradePosition> {
     // The record has one more 8-byte numeric slot than the package exposes
-    // fields for: offsets 104 and 112 both held zero in every capture, so
-    // which of them is `swap` is not settled. Declaration order puts swap
-    // first, and a position carrying a rollover charge would decide it.
+    // fields for. A position held across a rollover settled which: charged
+    // -0.11, offset 112 read -0.11 and offset 104 read zero. So 104 is the
+    // spare slot, not swap - reading it there reports every position as
+    // swap-free.
     Ok(TradePosition {
         ticket: u64_at(r, 0)?,
         time: i64_at(r, 8)?,
@@ -314,7 +315,7 @@ fn decode_position(r: &[u8]) -> Result<TradePosition> {
         sl: f64_at(r, 80)?,
         tp: f64_at(r, 88)?,
         price_current: f64_at(r, 96)?,
-        swap: f64_at(r, 104)?,
+        swap: f64_at(r, 112)?,
         profit: f64_at(r, 120)?,
         symbol: str_at(r, 128, 64)?,
         comment: str_at(r, 192, 64)?,
