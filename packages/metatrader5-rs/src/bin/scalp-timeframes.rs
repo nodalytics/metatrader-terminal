@@ -21,17 +21,19 @@
 //! example measures that for your symbol on each clock and prints it before
 //! trading, because it is the number that decides whether any of this can pay.
 //!
-//! Measured on one venue, a round trip against the median M1 range:
+//! Measured on one venue, a round trip against the median M1 range, by class:
 //!
 //! ```text
-//!   BTCUSD 14%   Step Index 18%   XAUUSD 21%   Boom 1000 34%
-//!   EURUSD 50%   GBPUSD 55%       Vol 75 56%   ETHUSD 89%
+//!   a large-cap crypto     14%      a synthetic index        18%
+//!   gold                   21%      another synthetic        34%
+//!   a major FX pair        50%      a second major           55%
+//!   a volatility index     56%      a mid-cap crypto         89%
 //! ```
 //!
 //! Those are costs, not edges: at 50% the rule must be right about the
 //! remaining half often enough to pay for being wrong, and at 89% there is
-//! nothing left to be right about. Your venue will differ - that is why this
-//! measures rather than assumes.
+//! nothing left to be right about. Your venue will differ, and its instrument
+//! names will too - that is why this measures rather than assumes.
 //!
 //! Environment:
 //!   `MT5_SYMBOL`              default BTCUSD, the cheapest clock measured above
