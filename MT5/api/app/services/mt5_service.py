@@ -52,6 +52,9 @@ class MT5Service:
     def get_symbol_info_tick(self, *args, **kwargs):
         return market_data_service.get_symbol_info_tick(*args, **kwargs)
 
+    def ticks_since(self, *args, **kwargs):
+        return market_data_service.ticks_since(*args, **kwargs)
+
     def close_all_positions(self, *args, **kwargs):
         return trade_service.close_all_positions(*args, **kwargs)
 

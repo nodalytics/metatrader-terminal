@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import time
+
 import fake_mt5
 
 
@@ -39,24 +41,6 @@ def test_symbols_can_be_subscribed_after_connecting(app_client):
         assert confirmed["symbols"] == ["BTCUSD"]
         tick = read_until(ws, "tick")
         assert tick["symbol"] == "BTCUSD"
-
-
-def test_an_unchanged_quote_is_not_news():
-    """The property that makes this cheap rather than a firehose.
-
-    Tested on the comparison rather than through the socket, and deliberately:
-    the stream is silent when nothing changes, so a test asserting "no frame
-    arrives" has nothing to wait for and blocks until the suite is killed.
-    Absence over a socket is not observable; the decision behind it is.
-    """
-    from app.routers.stream import _quote_of
-
-    first = fake_mt5.tick(bid=4400.0, ask=4400.5, when=1_700_000_000)._asdict()
-    same = fake_mt5.tick(bid=4400.0, ask=4400.5, when=1_700_000_000)._asdict()
-    moved = fake_mt5.tick(bid=4400.5, ask=4401.0, when=1_700_000_001)._asdict()
-
-    assert _quote_of(first) == _quote_of(same)
-    assert _quote_of(first) != _quote_of(moved)
 
 
 def test_floating_profit_alone_does_not_resend_the_positions():
@@ -132,10 +116,10 @@ def test_unsubscribing_forgets_what_was_known_about_a_symbol():
 
     sub = Subscription()
     sub.follow(["XAUUSD"])
-    sub.last_quote["XAUUSD"] = (1, 2, 3)
+    sub.cursor["XAUUSD"] = 1_700_000_000_000
     sub.failed.add("XAUUSD")
     assert sub.drop(["XAUUSD"]) == []
-    assert not sub.last_quote
+    assert not sub.cursor
     assert not sub.failed
 
 
@@ -306,3 +290,227 @@ def test_asking_for_a_push_feed_is_refused_with_advice_that_is_true(app_client):
             "the message should say the push feed is gone, not that a chart is "
             f"missing: {frame}"
         )
+
+
+def _fenced_quotes(ws, rounds=8, pause=0.12):
+    """Every tick frame the stream chose to send, with a definite end.
+
+    A socket that has nothing new to say sends nothing, so reading until N
+    quotes arrive blocks forever when the behaviour under test is "it sent
+    fewer than N" - which is exactly what some of these tests assert. Ping
+    is the fence: the pong is guaranteed, so each round ends, and the pause
+    before it leaves real wall time for a poll pass (MIN_INTERVAL = 0.1).
+    """
+    quotes = []
+    for _ in range(rounds):
+        time.sleep(pause)
+        ws.send_json({"action": "ping"})
+        while True:
+            frame = ws.receive_json()
+            if frame.get("type") == "pong":
+                break
+            if frame.get("type") == "tick":
+                quotes.append(frame)
+    return quotes
+
+
+def test_every_recorded_tick_between_two_polls_is_delivered(app_client, terminal):
+    """The point of reading history instead of asking for the price now.
+
+    Three ticks happen inside one poll interval. A poller that asks
+    `symbol_info_tick` can only ever learn the last of them - the other two
+    never happened as far as the consumer is concerned, and no interval
+    fixes that. Reading the terminal's own record delivers all three.
+    """
+    base = 1_700_000_000
+    terminal.tick_history["XAUUSD"] = [
+        fake_mt5.tick(bid=4400.0, ask=4400.5, when=base + 1),
+        fake_mt5.tick(bid=4401.0, ask=4401.5, when=base + 2),
+        fake_mt5.tick(bid=4402.0, ask=4402.5, when=base + 3),
+    ]
+    terminal.ticks["XAUUSD"] = fake_mt5.tick(bid=4400.0, ask=4400.5, when=base)
+
+    with app_client.websocket_connect(
+        "/api/v1/stream?symbols=XAUUSD&interval=0.05"
+    ) as ws:
+        ws.receive_json()
+        bids = [q["bid"] for q in _fenced_quotes(ws)]
+
+    assert bids[-3:] == [4400.0, 4401.0, 4402.0], (
+        f"expected every recorded tick in order, got {bids}"
+    )
+
+
+def test_two_ticks_at_one_price_are_both_delivered(app_client, terminal):
+    """A repeat is not a duplicate.
+
+    The poll compared each quote against the last and dropped an unchanged
+    one, which was right when it was sampling: re-sending a sample it had
+    already sent would be sending nothing. Reading the record, an identical
+    quote at a later timestamp is a second real trade at that price - which
+    is how volume at a level accumulates - so dropping it discards data.
+    """
+    base = 1_700_000_100
+    terminal.tick_history["XAUUSD"] = [
+        fake_mt5.tick(bid=4400.0, ask=4400.5, when=base + 1),
+        fake_mt5.tick(bid=4400.0, ask=4400.5, when=base + 2),
+    ]
+    terminal.ticks["XAUUSD"] = fake_mt5.tick(bid=4400.0, ask=4400.5, when=base)
+
+    with app_client.websocket_connect(
+        "/api/v1/stream?symbols=XAUUSD&interval=0.05"
+    ) as ws:
+        ws.receive_json()
+        quotes = _fenced_quotes(ws)
+
+    stamps = [q.get("time_msc") for q in quotes]
+    assert len(stamps) >= 2, f"a repeat at one price was dropped: {quotes}"
+    assert len(stamps) == len(set(stamps)), (
+        f"the same tick was sent twice rather than two real ticks: {stamps}"
+    )
+
+
+def test_a_tick_is_never_delivered_twice(app_client, terminal):
+    """The cursor advances past what it has sent.
+
+    `copy_ticks_from` takes a **second**, so the obvious cursor - floor the
+    last millisecond timestamp - asks again for every tick inside that same
+    second. Those have to be discarded by the caller or every tick in a busy
+    second is re-sent on the next pass.
+    """
+    base = 1_700_000_200
+    terminal.tick_history["XAUUSD"] = [
+        fake_mt5.tick(bid=4400.0, ask=4400.5, when=base + 1, time_msc=(base + 1) * 1000),
+        fake_mt5.tick(bid=4401.0, ask=4401.5, when=base + 1, time_msc=(base + 1) * 1000 + 400),
+    ]
+    terminal.ticks["XAUUSD"] = fake_mt5.tick(bid=4400.0, ask=4400.5, when=base)
+
+    with app_client.websocket_connect(
+        "/api/v1/stream?symbols=XAUUSD&interval=0.05"
+    ) as ws:
+        ws.receive_json()
+        quotes = _fenced_quotes(ws)
+
+    stamps = [q.get("time_msc") for q in quotes]
+    assert len(stamps) == len(set(stamps)), (
+        f"a tick in the same second was re-sent on a later pass: {stamps}"
+    )
+    assert len(stamps) >= 2, f"both ticks in one second should arrive: {stamps}"
+
+
+def test_the_terminal_is_asked_in_seconds_not_milliseconds(app_client, terminal):
+    """`copy_ticks_from` takes seconds; `time_msc` is milliseconds.
+
+    Passing the millisecond cursor straight through is a thousand-fold
+    overflow of the value MT5 expects, and the terminal answers with
+    nothing rather than an error - so the stream would simply go quiet
+    while every other check still looked healthy.
+    """
+    base = 1_700_000_300
+    terminal.tick_history["XAUUSD"] = [
+        fake_mt5.tick(bid=4400.0, ask=4400.5, when=base + 1),
+    ]
+    terminal.ticks["XAUUSD"] = fake_mt5.tick(bid=4400.0, ask=4400.5, when=base)
+
+    with app_client.websocket_connect(
+        "/api/v1/stream?symbols=XAUUSD&interval=0.05"
+    ) as ws:
+        ws.receive_json()
+        _fenced_quotes(ws, rounds=3)
+
+    asks = [c for c in terminal.calls if c[0] == "copy_ticks_from"]
+    assert asks, "the stream never read recorded ticks at all"
+    starts = [c[1][1] for c in asks]
+    assert all(1_600_000_000 < s < 1_900_000_000 for s in starts), (
+        f"copy_ticks_from was asked in the wrong unit: {starts}"
+    )
+
+
+def test_a_symbol_that_falls_behind_says_so(app_client, terminal):
+    """A full batch is reported, not silently absorbed.
+
+    The batch is a cap, so a symbol with more recorded ticks than it holds
+    is delivered across several passes - nothing is dropped, but the
+    consumer is reading history rather than the present. Only it knows
+    whether that matters for what it is about to do, so it is told.
+    """
+    from app.routers import stream as stream_module
+
+    base = 1_700_000_400
+    terminal.tick_history["XAUUSD"] = [
+        fake_mt5.tick(bid=4400.0 + n, ask=4400.5 + n, when=base + 1, time_msc=(base + 1) * 1000 + n)
+        for n in range(8)
+    ]
+    terminal.ticks["XAUUSD"] = fake_mt5.tick(bid=4400.0, ask=4400.5, when=base)
+
+    original = stream_module.TICK_BATCH
+    stream_module.TICK_BATCH = 4
+    try:
+        with app_client.websocket_connect(
+            "/api/v1/stream?symbols=XAUUSD&interval=0.05"
+        ) as ws:
+            ws.receive_json()
+            frames = []
+            for _ in range(6):
+                time.sleep(0.12)
+                ws.send_json({"action": "ping"})
+                while True:
+                    frame = ws.receive_json()
+                    if frame.get("type") == "pong":
+                        break
+                    frames.append(frame)
+    finally:
+        stream_module.TICK_BATCH = original
+
+    lagging = [f for f in frames if f.get("type") == "lagging"]
+    assert lagging, (
+        "a full batch went unreported: "
+        f"{[f.get('type') for f in frames]}"
+    )
+    assert lagging[0]["delivered"] == 4, lagging[0]
+    assert lagging[0]["through"] is not None, lagging[0]
+
+    ticks = [f for f in frames if f.get("type") == "tick"]
+    stamps = [t.get("time_msc") for t in ticks]
+    assert len(stamps) == len(set(stamps)), f"a tick was re-sent: {stamps}"
+
+
+def test_a_numpy_record_becomes_plain_json_safe_numbers():
+    """The real terminal answers with a numpy structured array.
+
+    The offline fake answers with namedtuples, so every test above exercises
+    only that shape. This pins the other one, with MT5's own dtype: a
+    `numpy.int64` left in a frame is not JSON-serialisable, and the failure
+    would land as a socket that dies mid-stream rather than a type error
+    anywhere near the cause.
+    """
+    import numpy as np
+
+    from app.services.market_data import _plain_fields
+
+    dtype = [
+        ("time", "<i8"),
+        ("bid", "<f8"),
+        ("ask", "<f8"),
+        ("last", "<f8"),
+        ("volume", "<u8"),
+        ("time_msc", "<i8"),
+        ("flags", "<u4"),
+        ("volume_real", "<f8"),
+    ]
+    array = np.array(
+        [(1_700_000_001, 4400.0, 4400.5, 4400.0, 0, 1_700_000_001_250, 6, 0.0)],
+        dtype=dtype,
+    )
+
+    fields = _plain_fields(array[0])
+
+    assert fields["time_msc"] == 1_700_000_001_250
+    assert fields["bid"] == 4400.0
+    for key, value in fields.items():
+        assert type(value) in (int, float), (
+            f"{key} came back as {type(value).__name__}, which json cannot send"
+        )
+    import json
+
+    json.dumps(fields)
