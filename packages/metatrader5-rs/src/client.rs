@@ -787,13 +787,20 @@ mod windows_impl {
 
 /// Decode a `[u32 count][count x MqlTick]` payload.
 fn decode_ticks(payload: &[u8]) -> std::result::Result<Vec<MqlTick>, CodecError> {
+    // A payload too short to hold even the count is malformed, not empty. An
+    // empty answer is a count of zero, which is four bytes. Reporting Ok here
+    // would tell a strategy the market went quiet, which is the one reading a
+    // corrupt reply must never produce - and every sibling decoder returns
+    // Truncated for the same input.
     if payload.len() < 4 {
-        return Ok(Vec::new());
+        return Err(CodecError::Truncated);
     }
     let count = u32::from_le_bytes(payload[..4].try_into().unwrap()) as usize;
     let body = &payload[4..];
     let needed = count.checked_mul(RECORD_LEN).ok_or(CodecError::Truncated)?;
-    if body.len() < needed {
+    // Exactly, for the reason records() gives: a grown record leaves the count
+    // agreeing and reads every tick after the first from a stale offset.
+    if body.len() != needed {
         return Err(CodecError::Truncated);
     }
     (0..count)

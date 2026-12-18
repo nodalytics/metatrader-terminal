@@ -132,9 +132,11 @@ pub fn decode_rates(payload: &[u8]) -> Result<Vec<MqlRates>, CodecError> {
 /// The field is `volume_dbl`, which is what the package calls it; the MQL5
 /// documentation calls the same field `volume_real`.
 ///
-/// Unvalidated against a live book: every broker reachable from here refuses
-/// the subscription, so no real record has been seen. The request side and
-/// the empty-array case are confirmed.
+/// Confirmed against a live book. A crypto symbol answered with 284 bytes -
+/// a count of 10 and a stride of 28, which is this layout - and the first
+/// record decoded as an ask at the price the tick reported, so the field
+/// order and the packing are observed rather than inferred. Depth is
+/// sporadic even where it is served, so an empty answer is ordinary.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct MqlBookInfo {
     pub book_type: BookType,

@@ -161,13 +161,14 @@ if s.ticks_bookdepth > 0 {
 ```
 
 ```rust
+mt5.symbol_select("EURUSD", true)?;
 if mt5.market_book_add("EURUSD")? {
     for level in mt5.market_book_get("EURUSD")? {
         println!("{:?} {} x {}", level.book_type, level.price, level.volume);
     }
     mt5.market_book_release("EURUSD")?;
 } else {
-    println!("this venue publishes no book");
+    println!("this symbol serves no book here");
 }
 ```
 
@@ -230,8 +231,10 @@ fully read, does not. Reconnect after `Poisoned`.
 ## Concurrency, and why there is nothing to gain from it
 
 One connection is the fastest configuration. Opening more does not raise
-throughput, and the extra connections are not refused either - measured against
-one terminal, calling `symbol_info_tick` in a tight loop:
+throughput, and the extra connections are not refused either. One terminal, one
+host, build 6411, calling `symbol_info_tick` in a tight loop for three seconds
+per row - your own figures will differ, but the shape held at every count
+tried:
 
 | connections | calls/s | errors |
 |---|---|---|
@@ -263,8 +266,8 @@ Structure tests use synthetic fixtures only: a real response carries an account
 number, a server name and a strategy comment, so no captured *structure* bytes
 live in this repository. Captured bytes do exist, of records with no string
 fields at all - a tick, two bars, a handshake reply - where there is no field
-for an account number or a server name to sit in. The live tests serialize themselves, because the terminal serialises
-anyway and `cargo test` runs binaries in parallel.
+for an account number or a server name to sit in. The live tests serialize themselves with a mutex, because the tests inside one
+binary run on parallel threads and the terminal answers them one at a time.
 
 ## Timeframes
 
