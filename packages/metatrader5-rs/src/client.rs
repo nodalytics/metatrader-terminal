@@ -238,6 +238,17 @@ impl<T: Read + Write> Client<T> {
         self.verified_exe.as_deref()
     }
 
+    /// The terminal this connection is required to be served by, if one was
+    /// named.
+    ///
+    /// Deliberately separate from `verified_terminal`: this is what was asked
+    /// for, that is what was proven. They differ exactly when a check failed,
+    /// which is the case worth being able to inspect - a reconnect that hits
+    /// an impostor leaves the requirement standing and the confirmation gone.
+    pub fn required_terminal(&self) -> Option<&str> {
+        self.expected_exe.as_deref()
+    }
+
     /// Whether an earlier error left the stream misaligned.
     pub fn is_poisoned(&self) -> bool {
         self.poisoned
