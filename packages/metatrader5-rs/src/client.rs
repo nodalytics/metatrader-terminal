@@ -194,8 +194,15 @@ type Result<T> = std::result::Result<T, ClientError>;
 pub struct Client<T: Read + Write> {
     transport: T,
     poisoned: bool,
-    /// The terminal whose identity was confirmed, where one was.
+    /// The terminal whose identity was confirmed, where one was. Cleared
+    /// whenever the connection is replaced, and set again only by a check that
+    /// passed on the new one.
     verified_exe: Option<String>,
+    /// The terminal this connection is required to be served by, kept separate
+    /// from the result of checking it. A failed check must not erase what was
+    /// expected, or the next reconnect has nothing to compare against and
+    /// silently accepts whatever answers.
+    expected_exe: Option<String>,
     /// How to open this connection again, for clients that opened it
     /// themselves. A caller who supplied their own transport keeps the job of
     /// rebuilding it, because only they know how.
@@ -209,6 +216,7 @@ impl<T: Read + Write> Client<T> {
             transport,
             poisoned: false,
             verified_exe: None,
+            expected_exe: None,
             reopen: None,
         }
     }
@@ -819,6 +827,7 @@ mod windows_impl {
         /// `terminal64.exe`, extension included.
         pub fn connect_to_terminal(exe_path: &str, timeout: Duration) -> Result<Self> {
             let mut c = Self::connect(&crate::naming::pipe_name_for_terminal(exe_path), timeout)?;
+            c.expected_exe = Some(exe_path.to_string());
             c.verify_server(exe_path)?;
             Ok(c)
         }
@@ -845,13 +854,27 @@ mod windows_impl {
                 return Err(ClientError::Unreconnectable);
             };
             let fresh = PipeTransport::connect(&name, timeout)?;
+
+            // The new pipe is unproven until checked, so the client stays
+            // poisoned across the swap and the old verification is dropped.
+            // Order matters: clearing `poisoned` first would leave a caller who
+            // ignores the error holding a client that looks healthy on a pipe
+            // nobody identified.
             self.transport = fresh;
-            self.poisoned = false;
-            // Re-verify rather than trusting the previous session's result:
-            // the process behind this name may not be the one that was there.
-            if let Some(exe) = self.verified_exe.take() {
+            self.poisoned = true;
+            self.verified_exe = None;
+
+            // `expected_exe` is read, never taken. A failed check leaves it in
+            // place so the next attempt still has something to compare
+            // against; taking it would make a second reconnect skip the check
+            // and accept whatever now answers at this name.
+            if let Some(exe) = self.expected_exe.clone() {
+                // server_process_id asks the OS about the handle rather than
+                // sending a command, so it works while poisoned.
                 self.verify_server(&exe)?;
             }
+
+            self.poisoned = false;
             Ok(())
         }
 
