@@ -168,7 +168,10 @@ Each phase ships on its own and leaves the desk working.
    calc. Behind the same API key. Validated against a demo account before the
    image changes anywhere near production.
 5. **Switch the image.** Rust binary replaces Windows Python in the prefix.
-   Rollback is the previous tag.
+   Rollback is the previous tag. The prefix's Python is 398 MB and the base it
+   is installed with costs eight times that, so this phase is worth more than
+   the interpreter it removes - sized, with the measurements, in
+   `2026-12-19-slim-runtime-image.md`.
 
 ### Verification
 
